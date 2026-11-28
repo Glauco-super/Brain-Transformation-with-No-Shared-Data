@@ -1,0 +1,198 @@
+"""
+Costruisce i file NSD preprocessati che il codice si aspetta (data/Processed_data/NSD/) a partire
+dai dati NSD scaricati, con la pipeline ricavata dal confronto con la demo di subj01
+(preproc/check_nsd_rows_images.py, check_nsd_fmri.py, check_nsd_fmri2.py):
+
+  righe     immagini di subjectim (nsd_expdesign.mat) viste almeno una volta nelle sessioni
+            disponibili agli autori (sessioni NSD del soggetto meno le ultime 3, trattenute da NSD
+            all'epoca: subj01 -> 1-37), nell'ordine di subjectim (prima i 1000 shared);
+  label     subjectim[soggetto, posizione]: id NSD in base 1;
+  immagini  nsd_stimuli.hdf5 -> Utils.image_functions.image_prepare(img, 112), salvate in uint8;
+  vertici   per ogni emisfero i 5000 vertici fsaverage con ncsnr piu' alto (file ?h.ncsnr.mgh di NSD),
+            in ordine di ncsnr CRESCENTE (np.argsort(ncsnr)[-5000:]); prima lh, poi rh;
+  fMRI      per ogni sessione, z-score di ogni vertice sui 750 trial (deviazione standard con ddof=1,
+            come torch.std), poi media sulle ripetizioni di ogni immagine.
+
+Le divisioni train/val/test (train_mask.pt, ... ) non sono dati ma il protocollo degli autori
+(una divisione dei 73000 id, uguale per tutti i soggetti): con --split-dir vengono copiate da li'.
+
+Uso (dalla cartella del repository, ambiente b2b_nvtf):
+    python preproc/build_nsd_data.py --subj 1 [--out-dir ...] [--n-sess N] [--compare <cartella demo>]
+"""
+import argparse
+import glob
+import os
+import shutil
+import sys
+import time
+
+import numpy as np
+import h5py
+import nibabel as nib
+import scipy.io
+import torch
+
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, REPO_ROOT)
+from Utils.image_functions import image_prepare
+
+TAG = '_fsaverage_betas_fithrf_GLMdenoise_RR'
+TPS = 750
+N_VERT_HEMI = 5000
+# Sessioni NSD completate da ogni soggetto, meno le ultime 3 (trattenute da NSD fino al 2023)
+N_SESS_AUTHORS = {1: 37, 2: 37, 3: 29, 4: 27, 5: 37, 6: 29, 7: 37, 8: 27}
+SPLIT_FILES = ['train_mask.pt', 'val_mask.pt', 'test_mask.pt',
+               'train_mask_shared.pt', 'val_mask_shared.pt', 'test_mask_shared.pt']
+
+
+def find(root, name):
+    hits = sorted(glob.glob(os.path.join(root, '**', name), recursive=True))
+    if not hits:
+        raise SystemExit('non trovato %s sotto %s' % (name, root))
+    return hits[0]
+
+
+def seen_positions(master, n_sess):
+    """Posizioni 0..9999 in subjectim viste almeno una volta nelle prime n_sess sessioni."""
+    return np.unique(master[:n_sess * TPS])
+
+
+def build(a):
+    s = a.subj
+    n_sess = a.n_sess or N_SESS_AUTHORS[s]
+    out = a.out_dir.rstrip('/') + '/'
+    os.makedirs(out, exist_ok=True)
+    t0 = time.time()
+    print('soggetto %d, sessioni 1-%d, uscita %s' % (s, n_sess, out), flush=True)
+
+    exp = scipy.io.loadmat(find(a.nsd_dir, 'nsd_expdesign.mat'))
+    subjectim = exp['subjectim'].astype(np.int64)                  # 8 x 10000, id in base 1
+    master = exp['masterordering'].ravel().astype(np.int64) - 1    # 30000, posizioni in base 0
+
+    # --- righe, label, maschere per riga
+    pos = seen_positions(master, n_sess)
+    labels = subjectim[s - 1, pos]
+    print('righe: %d immagini' % len(pos), flush=True)
+    torch.save(torch.tensor(labels, dtype=torch.float32).reshape(-1, 1),
+               out + 'Images_ordered_10k_labels_subj0%d%s.pt' % (s, TAG))
+    torch.save(torch.tensor(pos, dtype=torch.int64), out + 'iculding_ind_mask_ordered_10k_subj0%d%s.pt' % (s, TAG))
+    torch.save(torch.tensor((pos < 1000).astype(np.float32)).reshape(-1, 1),
+               out + 'shared_mask_ordered_10k_subj0%d%s.pt' % (s, TAG))
+    # per trial (30000): il trial mostra un'immagine shared?
+    torch.save(np.array([str(b) for b in (master < 1000)]), out + 'shared_mask_subj0%d.pt' % s)
+
+    # --- immagini
+    imgs = np.zeros((len(labels), 112, 112, 3), np.uint8)
+    with h5py.File(find(a.nsd_dir, 'nsd_stimuli.hdf5'), 'r') as f:
+        brick = f['imgBrick']
+        for i, lab in enumerate(labels):
+            imgs[i] = np.round(image_prepare(brick[lab - 1], 112) * 255).astype(np.uint8)
+            if (i + 1) % 2000 == 0:
+                print('  immagini %d/%d (%.0f s)' % (i + 1, len(labels), time.time() - t0), flush=True)
+    torch.save(torch.from_numpy(imgs), out + 'Images_ordered_10k_subj0%d%s.pt' % (s, TAG))
+    del imgs
+
+    # --- vertici: top-5000 per emisfero per ncsnr di NSD, ordine crescente
+    beta_dir = [os.path.dirname(h) for h in glob.glob(os.path.join(a.nsd_dir, '**', 'lh.betas_session01.mgh'), recursive=True)
+                if 'subj%02d' % s in h and 'fsaverage' in h and 'betas_fithrf_GLMdenoise_RR' in h][0]
+    cols = []
+    offset = 0
+    for hemi in ('lh', 'rh'):
+        nc = np.asarray(nib.load(os.path.join(beta_dir, '%s.ncsnr.mgh' % hemi)).dataobj, np.float32).ravel()
+        n_nan = int(np.isnan(nc).sum())
+        nc = np.where(np.isnan(nc), -np.inf, nc)
+        sel = np.argsort(nc)[-N_VERT_HEMI:]
+        print('%s: %d vertici, ncsnr NaN %d, soglia top-%d %.4f' % (hemi, len(nc), n_nan, N_VERT_HEMI, nc[sel[0]]), flush=True)
+        cols.append(sel + offset)
+        offset += len(nc)
+    cols = np.concatenate(cols)
+
+    # --- fMRI: z-score per sessione (ddof=1) sui vertici scelti, media sulle ripetizioni
+    pos2row = -np.ones(10000, np.int64); pos2row[pos] = np.arange(len(pos))
+    acc = np.zeros((len(pos), len(cols)), np.float64)
+    cnt = np.zeros(len(pos), np.int64)
+    for sess in range(1, n_sess + 1):
+        parts = []
+        for hemi in ('lh', 'rh'):
+            img = nib.load(os.path.join(beta_dir, '%s.betas_session%02d.mgh' % (hemi, sess)))
+            parts.append(np.asarray(img.dataobj, np.float32).reshape(img.shape[0], -1).T)
+        x = np.concatenate(parts, axis=1)[:, cols].astype(np.float64)        # 750 x 10000
+        z = (x - x.mean(0)) / x.std(0, ddof=1)
+        r = pos2row[master[(sess - 1) * TPS: sess * TPS]]
+        np.add.at(acc, r, z)
+        np.add.at(cnt, r, 1)
+        if sess % 5 == 0 or sess == n_sess:
+            print('  sessione %d/%d (%.0f s)' % (sess, n_sess, time.time() - t0), flush=True)
+    fmri = (acc / cnt[:, None]).astype(np.float32)
+    print('ripetizioni per immagine: min %d max %d | fMRI %s, NaN %d'
+          % (cnt.min(), cnt.max(), fmri.shape, int(np.isnan(fmri).sum())), flush=True)
+    torch.save(torch.from_numpy(fmri), out + 'FMRI_ordered_10k_subj0%d%s.pt' % (s, TAG))
+    np.save(out + 'vertices_subj0%d.npy' % s, cols)       # indici fsaverage (lh 0..163841, rh +163842)
+
+    # --- shared_mask (73000): id shared, dagli shared di subjectim (uguali per tutti i soggetti)
+    sm = np.zeros(73000, bool); sm[subjectim[0, :1000] - 1] = True
+    torch.save(sm, out + 'shared_mask.pt')
+
+    # --- shared_all_indexes: righe di test shared viste da tutti gli 8 soggetti (sessioni degli autori)
+    if a.split_dir:
+        for fn in SPLIT_FILES:
+            shutil.copy(os.path.join(a.split_dir, fn), out + fn)
+        print('divisioni train/val/test copiate da', a.split_dir, flush=True)
+        tms = np.asarray(torch.load(out + 'test_mask_shared.pt')) > 0
+        seen_all = set(range(1000))
+        for k in range(1, 9):
+            p = seen_positions(master, N_SESS_AUTHORS[k])
+            seen_all &= set(p[p < 1000].tolist())
+        ids_all = subjectim[0, sorted(seen_all)]                     # id visti da tutti
+        rows_all = np.nonzero(np.isin(labels, ids_all) & tms[labels])[0]
+        torch.save(rows_all.astype(np.int64), out + 'shared_all_indexes_subj0%d.pt' % s)
+        print('shared_all_indexes: %d righe' % len(rows_all), flush=True)
+    print('fatto in %.0f s' % (time.time() - t0), flush=True)
+
+
+def tl(p):
+    x = torch.load(p, map_location='cpu')
+    return x.numpy() if torch.is_tensor(x) else np.asarray(x)
+
+
+def compare(a):
+    s = a.subj
+    names = ['FMRI_ordered_10k_subj0%d%s.pt', 'Images_ordered_10k_subj0%d%s.pt', 'Images_ordered_10k_labels_subj0%d%s.pt',
+             'iculding_ind_mask_ordered_10k_subj0%d%s.pt', 'shared_mask_ordered_10k_subj0%d%s.pt']
+    names = [n % (s, TAG) for n in names] + ['shared_mask_subj0%d.pt' % s, 'shared_all_indexes_subj0%d.pt' % s,
+                                             'shared_mask.pt'] + SPLIT_FILES
+    print('\nConfronto con', a.compare, flush=True)
+    for n in names:
+        p1, p2 = os.path.join(a.out_dir, n), os.path.join(a.compare, n)
+        if not (os.path.exists(p1) and os.path.exists(p2)):
+            print('  %-62s manca' % n); continue
+        x, y = tl(p1), tl(p2)
+        if x.shape != y.shape:
+            print('  %-62s FORME DIVERSE %s vs %s' % (n, x.shape, y.shape)); continue
+        if x.dtype.kind in 'fc':
+            d = np.abs(x.astype(np.float64) - y.astype(np.float64))
+            print('  %-62s %s  diff max %.2e  diff media %.2e' % (n, 'IDENTICO' if d.max() == 0 else '        ', d.max(), d.mean()))
+        else:
+            eq = np.array_equal(x, y)
+            print('  %-62s %s' % (n, 'IDENTICO' if eq else 'DIVERSO in %d posizioni' % int((x != y).sum())))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--subj', type=int, default=1)
+    ap.add_argument('--nsd-dir', default='/scratch_share/islab/glauco.rinaldi/datasets/NSD')
+    ap.add_argument('--out-dir', default='/scratch_share/islab/glauco.rinaldi/processed/NSD')
+    ap.add_argument('--n-sess', type=int, default=None, help='predefinito: sessioni disponibili agli autori')
+    ap.add_argument('--split-dir', default='/scratch_share/islab/glauco.rinaldi/demo_data/Processed_data/NSD',
+                    help='cartella da cui copiare le divisioni train/val/test (protocollo degli autori)')
+    ap.add_argument('--compare', default=None, help='cartella della demo da confrontare (solo subj01)')
+    ap.add_argument('--compare-only', action='store_true')
+    a = ap.parse_args()
+    if not a.compare_only:
+        build(a)
+    if a.compare:
+        compare(a)
+
+
+if __name__ == '__main__':
+    main()
