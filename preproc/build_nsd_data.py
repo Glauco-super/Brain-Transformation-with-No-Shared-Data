@@ -9,7 +9,8 @@ dai dati NSD scaricati, con la pipeline ricavata dal confronto con la demo di su
   label     subjectim[soggetto, posizione]: id NSD in base 1;
   immagini  nsd_stimuli.hdf5 -> Utils.image_functions.image_prepare(img, 112), salvate in uint8;
   vertici   per ogni emisfero i 5000 vertici fsaverage con ncsnr piu' alto (file ?h.ncsnr.mgh di NSD),
-            in ordine di ncsnr CRESCENTE (np.argsort(ncsnr)[-5000:]); prima lh, poi rh;
+            in ordine di INDICE di vertice (come una selezione con maschera booleana); prima lh, poi rh
+            (verificato con preproc/check_nsd_column_order.py: 10000 colonne esatte, diff max 4.8e-7);
   fMRI      per ogni sessione, z-score di ogni vertice sui 750 trial (deviazione standard con ddof=1,
             come torch.std), poi media sulle ripetizioni di ogni immagine.
 
@@ -101,8 +102,8 @@ def build(a):
         nc = np.asarray(nib.load(os.path.join(beta_dir, '%s.ncsnr.mgh' % hemi)).dataobj, np.float32).ravel()
         n_nan = int(np.isnan(nc).sum())
         nc = np.where(np.isnan(nc), -np.inf, nc)
-        sel = np.argsort(nc)[-N_VERT_HEMI:]
-        print('%s: %d vertici, ncsnr NaN %d, soglia top-%d %.4f' % (hemi, len(nc), n_nan, N_VERT_HEMI, nc[sel[0]]), flush=True)
+        sel = np.sort(np.argsort(nc)[-N_VERT_HEMI:])          # i 5000 migliori, in ordine di indice
+        print('%s: %d vertici, ncsnr NaN %d, soglia top-%d %.4f' % (hemi, len(nc), n_nan, N_VERT_HEMI, nc[sel].min()), flush=True)
         cols.append(sel + offset)
         offset += len(nc)
     cols = np.concatenate(cols)
@@ -133,7 +134,9 @@ def build(a):
     sm = np.zeros(73000, bool); sm[subjectim[0, :1000] - 1] = True
     torch.save(sm, out + 'shared_mask.pt')
 
-    # --- shared_all_indexes: righe di test shared viste da tutti gli 8 soggetti (sessioni degli autori)
+    # --- shared_all_indexes: le prime 50 righe di test shared viste da tutti gli 8 soggetti (sessioni
+    #     degli autori). Per subj01 l'insieme completo ha 66 righe, che contengono tutte le 50 della demo:
+    #     gli autori ne hanno tenute 50 (preproc/check_nsd_column_order.py). File non usato in addestramento.
     if a.split_dir:
         for fn in SPLIT_FILES:
             shutil.copy(os.path.join(a.split_dir, fn), out + fn)
@@ -145,6 +148,8 @@ def build(a):
             seen_all &= set(p[p < 1000].tolist())
         ids_all = subjectim[0, sorted(seen_all)]                     # id visti da tutti
         rows_all = np.nonzero(np.isin(labels, ids_all) & tms[labels])[0]
+        print('righe di test shared viste da tutti: %d -> tenute le prime 50' % len(rows_all), flush=True)
+        rows_all = rows_all[:50]
         torch.save(rows_all.astype(np.int64), out + 'shared_all_indexes_subj0%d.pt' % s)
         print('shared_all_indexes: %d righe' % len(rows_all), flush=True)
     print('fatto in %.0f s' % (time.time() - t0), flush=True)
