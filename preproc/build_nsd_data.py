@@ -12,7 +12,9 @@ dai dati NSD scaricati, con la pipeline ricavata dal confronto con la demo di su
             in ordine di INDICE di vertice (come una selezione con maschera booleana); prima lh, poi rh
             (verificato con preproc/check_nsd_column_order.py: 10000 colonne esatte, diff max 4.8e-7);
   fMRI      per ogni sessione, z-score di ogni vertice sui 750 trial (deviazione standard con ddof=1,
-            come torch.std), poi media sulle ripetizioni di ogni immagine.
+            come torch.std), poi media sulle ripetizioni di ogni immagine. Vertici con NaN o costanti in
+            una sessione: quella sessione e' esclusa dalla loro media (aggiunta nostra, serve per subj08;
+            con dati completi il risultato non cambia).
 
 Le divisioni train/val/test (train_mask.pt, ... ) non sono dati ma il protocollo degli autori
 (una divisione dei 73000 id, uguale per tutti i soggetti): con --split-dir vengono copiate da li'.
@@ -110,23 +112,43 @@ def build(a):
 
     # --- fMRI: z-score per sessione (ddof=1) sui vertici scelti, media sulle ripetizioni
     pos2row = -np.ones(10000, np.int64); pos2row[pos] = np.arange(len(pos))
+    # Valori mancanti: in alcune sessioni di alcuni soggetti un vertice puo' avere NaN (voxel non
+    # validi, vedi knowndataproblems.txt di NSD) o essere costante (deviazione standard 0). In quella
+    # sessione il suo z-score non e' definito: quei trial vengono esclusi dalla media del vertice
+    # (media sulle sole ripetizioni valide). Se un'immagine non ha nessuna ripetizione valida per un
+    # vertice, il valore e' posto a 0 (la media dello z-score). Senza valori mancanti (es. subj01)
+    # il risultato e' identico alla media semplice.
     acc = np.zeros((len(pos), len(cols)), np.float64)
-    cnt = np.zeros(len(pos), np.int64)
+    cnt_el = np.zeros((len(pos), len(cols)), np.int16)     # ripetizioni valide per riga e vertice
+    cnt = np.zeros(len(pos), np.int64)                     # ripetizioni per riga
+    bad_pairs = 0
     for sess in range(1, n_sess + 1):
         parts = []
         for hemi in ('lh', 'rh'):
             img = nib.load(os.path.join(beta_dir, '%s.betas_session%02d.mgh' % (hemi, sess)))
             parts.append(np.asarray(img.dataobj, np.float32).reshape(img.shape[0], -1).T)
         x = np.concatenate(parts, axis=1)[:, cols].astype(np.float64)        # 750 x 10000
-        z = (x - x.mean(0)) / x.std(0, ddof=1)
+        sd = x.std(0, ddof=1)
+        bad = ~np.isfinite(x).all(0) | ~(sd > 0)                            # vertici non validi in questa sessione
+        if bad.any():
+            bad_pairs += int(bad.sum())
+            print('  sessione %d: %d vertici scelti con NaN o costanti (esclusi in questa sessione)'
+                  % (sess, int(bad.sum())), flush=True)
+        z = (x - x.mean(0)) / np.where(bad, 1, sd)
+        z[:, bad] = np.nan
+        valid = np.isfinite(z)
         r = pos2row[master[(sess - 1) * TPS: sess * TPS]]
-        np.add.at(acc, r, z)
+        np.add.at(acc, r, np.where(valid, z, 0))
+        np.add.at(cnt_el, r, valid.astype(np.int16))
         np.add.at(cnt, r, 1)
         if sess % 5 == 0 or sess == n_sess:
             print('  sessione %d/%d (%.0f s)' % (sess, n_sess, time.time() - t0), flush=True)
-    fmri = (acc / cnt[:, None]).astype(np.float32)
-    print('ripetizioni per immagine: min %d max %d | fMRI %s, NaN %d'
-          % (cnt.min(), cnt.max(), fmri.shape, int(np.isnan(fmri).sum())), flush=True)
+    empty = cnt_el == 0
+    fmri = np.where(empty, 0, acc / np.maximum(cnt_el, 1)).astype(np.float32)
+    print('ripetizioni per immagine: min %d max %d | coppie (sessione, vertice) escluse: %d | '
+          'valori medi su meno ripetizioni del solito: %d | valori senza ripetizioni valide (posti a 0): %d'
+          % (cnt.min(), cnt.max(), bad_pairs, int((cnt_el < cnt[:, None]).sum()), int(empty.sum())), flush=True)
+    print('fMRI %s, NaN %d' % (fmri.shape, int(np.isnan(fmri).sum())), flush=True)
     torch.save(torch.from_numpy(fmri), out + 'FMRI_ordered_10k_subj0%d%s.pt' % (s, TAG))
     np.save(out + 'vertices_subj0%d.npy' % s, cols)       # indici fsaverage (lh 0..163841, rh +163842)
 

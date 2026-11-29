@@ -57,3 +57,25 @@ GOD_EXT_TEST_NPZ = _env('B2B_GOD_EXT_TEST', None)
 
 # NSD: cartella con i .pt di tutti i soggetti (FMRI_ordered_10k_..., maschere, ...).
 NSD_DATA_DIR = os.path.join(_env('B2B_NSD_DIR', _PROCESSED + '/NSD'), '')   # con '/' finale
+
+# ---------------------------------------------------------------------------
+# Modelli (pesi .hdf5). Nel codice originale tutto stava in data/GOD_encoders,
+# data/NSD_encoders e data/Transformations. Qui si separano:
+#   MODELS_IN_DIR   da dove si LEGGONO gli encoder gia' addestrati: insegnanti in
+#                   train_encoder.py, encoder dei due soggetti in train_transformation.py;
+#   MODELS_OUT_DIR  dove si SCRIVONO i pesi addestrati dall'esecuzione (encoder studenti,
+#                   trasformazioni).
+# Ognuna contiene le sottocartelle GOD_encoders/, NSD_encoders/, Transformations/.
+# Organizzazione prevista in MODELS_DIR:
+#   base/        encoder di partenza (fase A, senza insegnante), copiati anche in home
+#   fig6a/, fig4/, ...   una cartella per esperimento (B2B_MODELS_OUT=.../<esperimento>)
+# Per addestrare gli encoder base: B2B_MODELS_OUT=<MODELS_DIR>/base.
+# ---------------------------------------------------------------------------
+MODELS_DIR = '/scratch_share/islab/glauco.rinaldi/models'
+MODELS_IN_DIR = _env('B2B_MODELS_IN', MODELS_DIR + '/base')
+MODELS_OUT_DIR = _env('B2B_MODELS_OUT', MODELS_DIR + '/altri')
+
+
+def model_dir(root, kind):
+    """Cartella dei pesi di un tipo ('GOD_encoders', 'NSD_encoders', 'Transformations'), con '/' finale."""
+    return os.path.join(root, kind, '')

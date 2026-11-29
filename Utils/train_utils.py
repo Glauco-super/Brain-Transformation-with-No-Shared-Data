@@ -1,3 +1,4 @@
+import os
 from time import time
 from Utils.load_utils_Kami_new import get_data_newK
 from Utils.NSD_load_utils import *
@@ -9,9 +10,12 @@ from Models.Augm_Model import subject_transf_network, subject_transf_network_lc
 import warnings
 warnings.filterwarnings("ignore")
 
-dir_file_old = 'data/GOD_encoders/'
-dir_file_NSD = 'data/NSD_encoders/'
-dir_file_transf = 'data/Transformations/'
+# Cartelle dei pesi: configurabili in Utils/params/param_paths.py (B2B_MODELS_IN, B2B_MODELS_OUT).
+# In prepare_all_params gli encoder letti vengono da MODELS_IN_DIR, i pesi addestrati vanno in MODELS_OUT_DIR.
+from Utils.params.param_paths import MODELS_IN_DIR, MODELS_OUT_DIR, model_dir
+dir_file_old = model_dir(MODELS_OUT_DIR, 'GOD_encoders')
+dir_file_NSD = model_dir(MODELS_OUT_DIR, 'NSD_encoders')
+dir_file_transf = model_dir(MODELS_OUT_DIR, 'Transformations')
 ablation_num = 0
 def combined_voxel_loss_fake(FMRI_true, FMRI_pred):
     return FMRI_pred
@@ -237,36 +241,42 @@ def prepare_all_params(encoder_transf_run,share_non_share_param,exp_array_s,exp_
         ### Define encoder weigths to load
         extra_teacher,extra_teacher_1,extra_teacher_2,ablation_text = get_extra_teacher_text(teacher_subject,teacher_subject_data,exp_t_s\
             ,exp_t_ns,encoder_transf_run,subject_1,subject_2,subject_student_1_data,subject_student_2_data,ref,ablation_num)
+        # Cartelle: encoder_weights_1 e' letto nelle trasformazioni (encoder_transf_run == 1) e scritto
+        # in train_encoder; encoder_weights_2 e' sempre letto; le trasformazioni sono sempre scritte.
+        enc1_root = MODELS_IN_DIR if encoder_transf_run == 1 else MODELS_OUT_DIR
+        dir_in_old, dir_in_NSD = model_dir(MODELS_IN_DIR, 'GOD_encoders'), model_dir(MODELS_IN_DIR, 'NSD_encoders')
+        dir_1_old, dir_1_NSD = model_dir(enc1_root, 'GOD_encoders'), model_dir(enc1_root, 'NSD_encoders')
+        dir_out_transf = model_dir(MODELS_OUT_DIR, 'Transformations')
         if(subject_student_1_data == 1):
-            encoder_weights_1 = dir_file_NSD + 'encoder_weights_subj' + str(subject_1) + '_NSD_exp_s_' + str(exp_s) +\
+            encoder_weights_1 = dir_1_NSD + 'encoder_weights_subj' + str(subject_1) + '_NSD_exp_s_' + str(exp_s) +\
                  '_exp_ns_' + str(exp_ns) + extra_teacher_1 + ablation_text +'.hdf5'
             extra_subj_1 = '_NSD'
         else:
-            encoder_weights_1 = dir_file_old + 'encoder_weights_subj' + str(subject_1) + '_exp_' + str(exp_s) +\
+            encoder_weights_1 = dir_1_old + 'encoder_weights_subj' + str(subject_1) + '_exp_' + str(exp_s) +\
                   extra_teacher_1 + ablation_text + '.hdf5'  
             extra_subj_1 = ''
         if(encoder_transf_run ==1):
             if(subject_student_2_data == 1):
-                encoder_weights_2 = dir_file_NSD + 'encoder_weights_subj' + str(subject_2) + '_NSD_exp_s_' + str(exp_s_2) +\
+                encoder_weights_2 = dir_in_NSD + 'encoder_weights_subj' + str(subject_2) + '_NSD_exp_s_' + str(exp_s_2) +\
                     '_exp_ns_' + str(exp_ns_2) + extra_teacher_2 + ablation_text + '.hdf5'
                 extra_subj_2 = '_NSD'
             else:
-                encoder_weights_2 = dir_file_old + 'encoder_weights_subj' + str(subject_2) + '_exp_' + str(exp_s_2) +\
+                encoder_weights_2 = dir_in_old + 'encoder_weights_subj' + str(subject_2) + '_exp_' + str(exp_s_2) +\
                     extra_teacher_2 + ablation_text +  '.hdf5'  
                 extra_subj_2 = ''
-            transf_weights_1_to_2 = dir_file_transf + 'transf_weights_subj' + str(subject_1) + extra_subj_1 + '_to_subj' +\
+            transf_weights_1_to_2 = dir_out_transf + 'transf_weights_subj' + str(subject_1) + extra_subj_1 + '_to_subj' +\
                 str(subject_2) + extra_subj_2 + '_exp_' + str(exp_s) +'_'+ str(exp_ns) +'_'+ str(exp_s_2) +'_'+ \
                     str(exp_ns_2) + extra_teacher + extra_save + '.hdf5'
-            transf_weights_2_to_1 = dir_file_transf + 'transf_weights_subj' + str(subject_2) + extra_subj_2 + '_to_subj' +\
+            transf_weights_2_to_1 = dir_out_transf + 'transf_weights_subj' + str(subject_2) + extra_subj_2 + '_to_subj' +\
                 str(subject_1) + extra_subj_1 + '_exp_' + str(exp_s_2) +'_'+ str(exp_ns_2) +'_'+ str(exp_s) +'_'+ \
                     str(exp_ns) + extra_teacher + extra_save + '.hdf5'
         else:
             if(teacher_subject_data == 1):
-                encoder_weights_2 = dir_file_NSD + 'encoder_weights_subj' + str(teacher_subject) + '_NSD_exp_s_' + str(exp_t_s) +\
+                encoder_weights_2 = dir_in_NSD + 'encoder_weights_subj' + str(teacher_subject) + '_NSD_exp_s_' + str(exp_t_s) +\
                     '_exp_ns_' + str(exp_t_ns) + '_ref.hdf5'
                 extra_subj_2 = '_NSD'
             else:
-                encoder_weights_2 = dir_file_old + 'encoder_weights_subj' + str(teacher_subject) + '_exp_' + str(exp_t_s) +\
+                encoder_weights_2 = dir_in_old + 'encoder_weights_subj' + str(teacher_subject) + '_exp_' + str(exp_t_s) +\
                      '_ref.hdf5'  
                 extra_subj_2 = ''
             transf_weights_1_to_2 = ''
@@ -274,6 +284,12 @@ def prepare_all_params(encoder_transf_run,share_non_share_param,exp_array_s,exp_
 
 
         
+        # Le cartelle in cui si scrive vengono create se mancano
+        for path in [encoder_weights_1 if encoder_transf_run != 1 else '', transf_weights_1_to_2, transf_weights_2_to_1]:
+            if path:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+        print('modelli letti da: ' + MODELS_IN_DIR + ' | scritti in: ' + MODELS_OUT_DIR, flush=True)
+
         return  Voxel_to_choose,num_n_1,num_n_2,l2_reg_dct_1,l2_reg_dct_2,exp_array_s,exp_array_ns,exp_array_s_2,exp_array_ns_2,exp_teacher_s,exp_teacher_ns,\
         scale_1, scale_2,param_loss_weights,extra_save,exp_s,exp_ns,exp_t_s,exp_t_ns,exp_t,exp_s_2,exp_ns_2,l2_reg_1,l2_reg_2,extra_teacher,extra_teacher_1,extra_teacher_2,ablation_text,\
         encoder_weights_1,extra_subj_1,encoder_weights_2,extra_subj_2,transf_weights_1_to_2,transf_weights_2_to_1
@@ -408,6 +424,10 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
                 train_FMRI_1_s = train_FMRI_1[:num_exp]
                 train_images_1 = train_images_1[:exp_ns]
                 train_FMRI_1 = train_FMRI_1[:exp_ns]
+            # Il taglio [:exp_ns] / [:exp_s] non segnala se gli esempi disponibili sono meno di quelli
+            # richiesti (soggetti NSD con meno sessioni): si stampano quelli effettivi.
+            print('studente NSD: esempi di training effettivi %d (richiesti %d condivisi + %d non condivisi), '
+                  'condivisi effettivi %d' % (len(train_FMRI_1), exp_s, exp_ns, len(train_FMRI_1_s)), flush=True)
         if(encoder_transf_run == 1):
             if(subject_student_2_data == 1):
                 if(exp_s != 0):
