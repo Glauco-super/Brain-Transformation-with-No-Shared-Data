@@ -38,6 +38,7 @@ def Load_NSD_data(cur_subj_num,save_dir = save_dir,func_type = 'fsaverage', res 
         # NCSNR = torch.load(save_dir+'NCSNR_subj0'+str(cur_subj_num)+ '_' + func_type + '_' + processing_type+'.pt')
         # NCSNR = NCSNR[ind_out[:,0]]
     
+        print('dati NSD subj0' + str(cur_subj_num) + ': ' + save_dir, flush=True)
         FMRI_ordered_10k = torch.load(save_dir+'FMRI_ordered_10k_subj0'+str(cur_subj_num)+ '_' + func_type + '_' + processing_type+'.pt')
         ind_out = torch.nonzero(FMRI_ordered_10k.std(0) != 0)
         FMRI_ordered_10k = FMRI_ordered_10k[:,ind_out[:,0]]

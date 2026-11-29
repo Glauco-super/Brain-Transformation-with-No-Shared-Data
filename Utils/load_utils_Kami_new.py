@@ -4,6 +4,7 @@ import numpy as np
 from keras.layers import Input, Conv2D, Lambda
 from keras.models import Model, Sequential
 from keras import backend as K
+import os
 import h5py    
 from Utils.vim1_data_handler import vim1_data_handler as vim1_data_handler
 
@@ -94,9 +95,12 @@ def take_part_of_data(y,y_labels,num_sample,take_part_out = 0):
         y_labels = np.concatenate((y_labels[0::4], y_labels[1::4], y_labels[2::4]),0)
     return y,y_labels
 def get_data_newK(subject,include_roi = 0,get_train_avg= 0,num_sample = 6000,Voxel_to_choose = 0, include_ind_tresh_snr = 0,take_part_out =0):
-    f1 = h5py.File('data/Processed_data/GOD/sub-0' + str(subject) +'_NaturalImageTraining.h5','r')    
+    # Percorsi configurabili in Utils/params/param_paths.py (variabili B2B_GOD_FMRI_DIR, B2B_GOD_IMAGES, B2B_GOD_EXT_TEST)
+    from Utils.params.param_paths import GOD_FMRI_DIR, GOD_IMAGES_NPZ, GOD_EXT_TEST_NPZ
+    print('fMRI GOD: ' + GOD_FMRI_DIR, flush=True)
+    f1 = h5py.File(os.path.join(GOD_FMRI_DIR, 'sub-0' + str(subject) +'_NaturalImageTraining.h5'),'r')
     fmri_train, session_train, run, block, label_train = get_data_from_fmrih5(f1)
-    f2 = h5py.File('data/Processed_data/GOD/sub-0' + str(subject) +'_NaturalImageTest.h5','r')    
+    f2 = h5py.File(os.path.join(GOD_FMRI_DIR, 'sub-0' + str(subject) +'_NaturalImageTest.h5'),'r')
     fmri_test, session_test, run, block, label_test = get_data_from_fmrih5(f2)
     # fmri_train = normalize_FMRI_per_session(fmri_train,fmri_train,session_train)
     # fmri_test = normalize_FMRI_per_session(fmri_test,fmri_test,session_test)
@@ -115,12 +119,9 @@ def get_data_newK(subject,include_roi = 0,get_train_avg= 0,num_sample = 6000,Vox
     Y = Y[labels_index,:]
 
     # Get image data
-    dir = 'data/Processed_data/GOD/'
-    file= np.load(dir+'ext_images_test_112.npz')
-    ext_img_test = file['img_112']
+    # ext_images_test_112.npz: restituito ma mai usato dal codice di addestramento
+    ext_img_test = np.load(GOD_EXT_TEST_NPZ)['img_112'] if GOD_EXT_TEST_NPZ else None
 
-    # Percorso configurabile (Utils/params/param_paths.py, variabile B2B_GOD_IMAGES)
-    from Utils.params.param_paths import GOD_IMAGES_NPZ
     print('immagini GOD: ' + GOD_IMAGES_NPZ, flush=True)
     file= np.load(GOD_IMAGES_NPZ) #_56
 
