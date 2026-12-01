@@ -72,6 +72,15 @@ NSD_DATA_DIR = os.path.join(_env('B2B_NSD_DIR', _PROCESSED + '/NSD'), '')   # co
 # Per addestrare gli encoder base: B2B_MODELS_OUT=<MODELS_DIR>/base.
 # ---------------------------------------------------------------------------
 MODELS_DIR = '/scratch_share/islab/glauco.rinaldi/models'
+
+# Log di TensorBoard (event file con grafo e curve di loss). Nell'originale finivano in ./logs dentro
+# il repository, cioe' in home: con molte esecuzioni hanno esaurito la quota di 50 GB (01/12/2026).
+# Contenuto: grafo del modello (~85 MB per esecuzione) e loss per epoca, gia' stampate nei .out.
+# Disattivato di default; per riattivarlo: B2B_TB_DIR=<cartella>, ad es.
+#   B2B_TB_DIR=/scratch_share/islab/glauco.rinaldi/tensorboard
+TENSORBOARD_DIR = _env('B2B_TB_DIR', 'off')
+if TENSORBOARD_DIR.lower() in ('off', 'none', '0'):
+    TENSORBOARD_DIR = None
 MODELS_IN_DIR = _env('B2B_MODELS_IN', MODELS_DIR + '/base')
 MODELS_OUT_DIR = _env('B2B_MODELS_OUT', MODELS_DIR + '/altri')
 

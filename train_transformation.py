@@ -111,9 +111,18 @@ if __name__ == '__main__':
 
     print("creating callbacks...")
     callback_list = []
-    callback = TensorBoard()
-    callback.set_model(model)
-    callback_list.append(callback)
+    # TensorBoard: nell'originale TensorBoard() scriveva in ./logs, cioe' nel repository in home
+    # (quota 50 GB), e con molte esecuzioni la riempiva. Ora la cartella e' TENSORBOARD_DIR
+    # (param_paths.py, variabile B2B_TB_DIR), una sottocartella per esecuzione; B2B_TB_DIR=off la disattiva.
+    from Utils.params.param_paths import TENSORBOARD_DIR
+    if TENSORBOARD_DIR:
+        tb_dir = os.path.join(TENSORBOARD_DIR, os.path.basename(transf_weights_1_to_2).replace('.hdf5', ''))
+        callback = TensorBoard(log_dir=tb_dir)
+        callback.set_model(model)
+        callback_list.append(callback)
+        print('TensorBoard: ' + tb_dir)
+    else:
+        print('TensorBoard: disattivato')
     callback_list.append(EpochProgressPrinter())
     if (encoder_transf_run ==0):
         subject_2_cur = teacher_subject

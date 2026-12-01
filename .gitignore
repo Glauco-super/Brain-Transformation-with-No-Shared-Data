@@ -4,3 +4,5 @@ data/NSD_encoders
 data/Processed_data
 __pycache__/
 .ipynb_checkpoints/
+# log di TensorBoard (vecchia posizione, ora in scratch)
+logs/
