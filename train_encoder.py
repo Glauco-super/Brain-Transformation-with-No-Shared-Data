@@ -148,5 +148,28 @@ if __name__ == '__main__':
     # Originale: test_FMRI_2_s (fMRI dell'insegnante) -> errore di dimensioni. L'encoder dello studente
     # predice l'fMRI dello studente, quindi il confronto va fatto con test_FMRI_1_s (come descritto nel README).
     print('Correlation Results of the Encoder on the Test Set:')
-    test_model_and_print(encoder_model_1,test_images_1_s,test_FMRI_1_s, bacth_size=16, num_batches=30)
+    res = test_model_and_print(encoder_model_1,test_images_1_s,test_FMRI_1_s, bacth_size=16, num_batches=30)
+
+    # Salvataggio dei risultati: se B2B_RESULTS_DIR e' impostata, scrive un CSV di una riga
+    # per questa esecuzione (un file per esecuzione: niente scritture concorrenti sullo stesso file).
+    results_dir = os.environ.get('B2B_RESULTS_DIR', '').strip()
+    if results_dir:
+        import csv
+        from Utils.seeds import get_seed
+        os.makedirs(results_dir, exist_ok=True)
+        row = {'student': subject_1, 'student_data': subject_student_1_data,
+               'teacher': 0 if ref == 1 else teacher_subject,
+               'teacher_data': -1 if ref == 1 else teacher_subject_data,
+               'ref': ref, 'exp_s': exp_s, 'exp_ns': exp_ns,
+               'run_tag': run_tag, 'seed': get_seed(),
+               'slurm_job': os.environ.get('SLURM_JOB_ID', ''),
+               'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+               'weights': encoder_weights_1}
+        row.update(res)
+        out = os.path.join(results_dir, os.path.basename(encoder_weights_1).replace('.hdf5', '.csv'))
+        with open(out, 'w', newline='') as f:
+            w = csv.DictWriter(f, fieldnames=list(row.keys()))
+            w.writeheader()
+            w.writerow(row)
+        print('risultati salvati in: ' + out)
 

@@ -288,7 +288,13 @@ def prepare_all_params(encoder_transf_run,share_non_share_param,exp_array_s,exp_
         for path in [encoder_weights_1 if encoder_transf_run != 1 else '', transf_weights_1_to_2, transf_weights_2_to_1]:
             if path:
                 os.makedirs(os.path.dirname(path), exist_ok=True)
-        print('modelli letti da: ' + MODELS_IN_DIR + ' | scritti in: ' + MODELS_OUT_DIR, flush=True)
+        # Con ref=1 non si carica nessun encoder (vedi load_data_and_encoders: load_weights solo se ref == 0):
+        # negli encoder l'insegnante resta con pesi casuali, congelato e con peso 0 nelle loss che collegano
+        # i due soggetti; nelle trasformazioni ref=1 si usa solo la loss fMRI-fMRI sui dati condivisi.
+        if ref == 1:
+            print('modelli letti: nessuno (ref=1) | scritti in: ' + MODELS_OUT_DIR, flush=True)
+        else:
+            print('modelli letti da: ' + MODELS_IN_DIR + ' | scritti in: ' + MODELS_OUT_DIR, flush=True)
 
         return  Voxel_to_choose,num_n_1,num_n_2,l2_reg_dct_1,l2_reg_dct_2,exp_array_s,exp_array_ns,exp_array_s_2,exp_array_ns_2,exp_teacher_s,exp_teacher_ns,\
         scale_1, scale_2,param_loss_weights,extra_save,exp_s,exp_ns,exp_t_s,exp_t_ns,exp_t,exp_s_2,exp_ns_2,l2_reg_1,l2_reg_2,extra_teacher,extra_teacher_1,extra_teacher_2,ablation_text,\
@@ -503,6 +509,10 @@ def test_model_and_print(model,x,y, bacth_size=16, num_batches=30):
     print('test corr median = ' +str(np.median(corr)))
     print('test corr 75 = ' +str(np.percentile(corr,75)))
     print('test corr 90 = ' +str(np.percentile(corr,90)))
+    # Restituisce le statistiche (l'originale non restituiva nulla), per poterle salvare su file.
+    return {'mean': float(np.mean(corr)), 'median': float(np.median(corr)),
+            'p75': float(np.percentile(corr, 75)), 'p90': float(np.percentile(corr, 90)),
+            'n_voxels': int(y.shape[1]), 'n_test': int(y.shape[0])}
     
 
 
