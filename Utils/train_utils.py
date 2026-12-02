@@ -444,6 +444,11 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
                 else:
                     train_images_2_s = train_images_1_s
                     train_FMRI_2_s = encoder_model_2.predict(train_images_1_s)
+                # Nota: con exp_s == 0 il codice originale NON taglia i dati non condivisi del soggetto 2
+                # a exp_ns_2 (usa tutti quelli di training). Si lascia com'e' (protocollo degli autori)
+                # e si stampa il numero effettivo.
+                print('soggetto 2 NSD: esempi di training effettivi %d (richiesti %d condivisi + %d non condivisi), '
+                      'coppie per la mappa/loss fMRI-fMRI %d' % (len(train_FMRI_2), exp_s_2, exp_ns_2, len(train_FMRI_2_s)), flush=True)
         else: 
             if(teacher_subject_data == 1):
                 if(subject_student_1_data == 1):

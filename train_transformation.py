@@ -174,5 +174,37 @@ if __name__ == '__main__':
     else:
         encoder_model_1.save_weights(encoder_weights_1)
     print('Correlation Results of the Transforatmion on the Test Set:')
-    test_model_and_print(transf_net_1_to_2,test_FMRI_1_s,test_FMRI_2_s, bacth_size=16, num_batches=30)
+    res = test_model_and_print(transf_net_1_to_2,test_FMRI_1_s,test_FMRI_2_s, bacth_size=16, num_batches=30)
+
+    # Salvataggio dei risultati (aggiunta nostra): se B2B_RESULTS_DIR e' impostata, scrive un CSV di una
+    # riga per esecuzione. La metrica del paper e' quella della direzione 1->2 (fMRI reale del soggetto 1
+    # trasformata vs fMRI reale del soggetto 2 sulle immagini condivise di test), come sopra. Si salva anche
+    # la direzione inversa 2->1 (colonne rev_*), addestrata nella stessa esecuzione: informazione in piu',
+    # non usata per riprodurre la figura.
+    results_dir = os.environ.get('B2B_RESULTS_DIR', '').strip()
+    if results_dir and encoder_transf_run == 1:
+        import csv
+        from Utils.seeds import get_seed
+        print('Direzione inversa (2->1), solo per i CSV:')
+        res_rev = test_model_and_print(transf_net_2_to_1, test_FMRI_2_s, test_FMRI_1_s, bacth_size=16, num_batches=30)
+        os.makedirs(results_dir, exist_ok=True)
+        row = {'s1': subject_1, 's1_data': subject_student_1_data, 's2': subject_2, 's2_data': subject_student_2_data,
+               'teacher': 0 if ref == 1 else teacher_subject,
+               'teacher_data': -1 if ref == 1 else teacher_subject_data,
+               'ref': ref, 'exp_s': exp_s, 'exp_ns': exp_ns, 'exp_s_2': exp_s_2, 'exp_ns_2': exp_ns_2,
+               'n_train_1': len(train_FMRI_1), 'n_train_2': len(train_FMRI_2),
+               'n_pairs_1': len(train_FMRI_1_s), 'n_pairs_2': len(train_FMRI_2_s),
+               'run_tag': run_tag, 'seed': get_seed(),
+               'slurm_job': os.environ.get('SLURM_JOB_ID', ''),
+               'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+               'weights': transf_weights_1_to_2}
+        row.update(res)
+        row.update({'rev_' + k: v for k, v in res_rev.items() if k not in ('n_voxels', 'n_test')})
+        row['rev_n_voxels'] = res_rev['n_voxels']
+        out = os.path.join(results_dir, os.path.basename(transf_weights_1_to_2).replace('.hdf5', '.csv'))
+        with open(out, 'w', newline='') as f:
+            w = csv.DictWriter(f, fieldnames=list(row.keys()))
+            w.writeheader()
+            w.writerow(row)
+        print('risultati salvati in: ' + out)
 
