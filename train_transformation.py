@@ -51,7 +51,11 @@ if __name__ == '__main__':
     run_tag = os.environ.get('B2B_RUN_TAG', '')
     if run_tag:
         transf_weights_1_to_2 = transf_weights_1_to_2.replace('.hdf5', '_' + run_tag + '.hdf5')
-        transf_weights_2_to_1 = transf_weights_2_to_1.replace('.hdf5', '_' + run_tag + '.hdf5')
+        # La direzione inversa ha nel nome '_rev': altrimenti l'esecuzione (s1, s2) salverebbe la sua
+        # trasformazione s2->s1 nello STESSO file in cui l'esecuzione (s2, s1) salva la sua s2->s1 diretta.
+        # Con due job in parallelo questo causava "unable to lock file" (h5py) e, comunque, la
+        # sovrascrittura reciproca dei pesi. Le metriche (CSV) non ne erano toccate.
+        transf_weights_2_to_1 = transf_weights_2_to_1.replace('.hdf5', '_' + run_tag + '_rev.hdf5')
         print('run tag: ' + run_tag)
 
     if(subject_student_1_data==1):
