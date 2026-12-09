@@ -66,11 +66,20 @@ def main():
     for s in SUBJECTS:
         fmri, keep, labels = load_subject(s, nsd_dir)
         vert = np.load(nsd_dir + 'vertices_subj0%d.npy' % s)[keep]
-        u = np.load(os.path.join(anat_dir, 'fmri_shared_union_subj0%d.npz' % s))
         data[s] = (fmri, labels, vert)
-        union[s] = (u['fmri'], u['labels'].astype(np.int64), u['vertices'])
-        print('soggetto %d: fMRI %s (colonne costanti eliminate: %d), unione %s'
-              % (s, fmri.shape, int((~keep).sum()), u['fmri'].shape), flush=True)
+        print('soggetto %d: fMRI %s (colonne costanti eliminate: %d)' % (s, fmri.shape, int((~keep).sum())), flush=True)
+    # Se tutti i soggetti hanno gli stessi vertici (dati costruiti con --vertices-file, come gli autori), la
+    # mappatura anatomica e' colonna per colonna e bastano i file preprocessati; altrimenti servono i file
+    # dell'unione dei vertici di preproc/build_nsd_anatomical.py.
+    same_vertices = all(np.array_equal(data[s][2], data[1][2]) for s in SUBJECTS)
+    print('stessi vertici per tutti i soggetti: %s' % same_vertices, flush=True)
+    for s in SUBJECTS:
+        if same_vertices:
+            fmri, labels, vert = data[s]
+            union[s] = (fmri, labels.astype(np.int64), vert)    # "unione" = i vertici comuni, righe = tutte
+        else:
+            u = np.load(os.path.join(anat_dir, 'fmri_shared_union_subj0%d.npz' % s))
+            union[s] = (u['fmri'], u['labels'].astype(np.int64), u['vertices'])
 
     mat = np.full((len(STATS), 8, 8), np.nan)
     rows, max_self_diff = [], 0.0
@@ -91,13 +100,13 @@ def main():
             uf, ul, uv = union[i]
             r_idx = np.searchsorted(ul, lab_j) if np.all(np.diff(ul) > 0) else np.array([np.nonzero(ul == l)[0][0] for l in lab_j])
             assert np.array_equal(ul[r_idx], lab_j.astype(np.int64))
-            c_idx = np.searchsorted(uv, vj)
+            c_idx = np.arange(len(vj)) if np.array_equal(uv, vj) else np.searchsorted(uv, vj)
             assert np.array_equal(uv[c_idx], vj)
             x = uf[r_idx][:, c_idx]                         # fMRI del sorgente negli stessi vertici del target
 
             # controllo: l'unione del target sui suoi vertici deve riprodurre y
             ufj, ulj, uvj = union[j]
-            yj = ufj[np.array([np.nonzero(ulj == l)[0][0] for l in lab_j])][:, np.searchsorted(uvj, vj)]
+            yj = ufj[np.array([np.nonzero(ulj == l)[0][0] for l in lab_j])][:, np.arange(len(vj)) if np.array_equal(uvj, vj) else np.searchsorted(uvj, vj)]
             max_self_diff = max(max_self_diff, float(np.abs(yj - y).max()))
 
             st = corr_stats(x, y)

@@ -109,6 +109,15 @@ def build(a):
         cols.append(sel + offset)
         offset += len(nc)
     cols = np.concatenate(cols)
+    # --vertices-file: usa un insieme di vertici fissato invece dei migliori del soggetto. Gli autori hanno
+    # usato per TUTTI i soggetti i 10.000 vertici scelti con l'ncsnr di subj01 (verificato il 09/12/2026 con
+    # analysis/fig4_vertexset_check.py: con i vertici di s1 la mappatura anatomica e le ridge 200/700
+    # condivise riproducono 0,197 / 0,372 / 0,415 del paper). Per riprodurre: --vertices-file vertices_subj01.npy
+    if a.vertices_file:
+        own = cols
+        cols = np.load(a.vertices_file).astype(np.int64)
+        print('vertici da %s: %d (in comune con i migliori del soggetto: %d)'
+              % (a.vertices_file, len(cols), len(np.intersect1d(own, cols))), flush=True)
 
     # --- fMRI: z-score per sessione (ddof=1) sui vertici scelti, media sulle ripetizioni
     pos2row = -np.ones(10000, np.int64); pos2row[pos] = np.arange(len(pos))
@@ -210,6 +219,9 @@ def main():
     ap.add_argument('--nsd-dir', default='/scratch_share/islab/glauco.rinaldi/datasets/NSD')
     ap.add_argument('--out-dir', default='/scratch_share/islab/glauco.rinaldi/processed/NSD')
     ap.add_argument('--n-sess', type=int, default=None, help='predefinito: sessioni disponibili agli autori')
+    ap.add_argument('--vertices-file', default=None,
+                    help='file .npy con gli indici fsaverage da usare per tutti (es. vertices_subj01.npy); '
+                         'predefinito: i 5000 migliori per emisfero del soggetto')
     ap.add_argument('--split-dir', default='/scratch_share/islab/glauco.rinaldi/demo_data/Processed_data/NSD',
                     help='cartella da cui copiare le divisioni train/val/test (protocollo degli autori)')
     ap.add_argument('--compare', default=None, help='cartella della demo da confrontare (solo subj01)')
