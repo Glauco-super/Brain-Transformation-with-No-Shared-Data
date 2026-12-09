@@ -31,7 +31,7 @@ if __name__ == '__main__':
     from Utils.train_utils import *
 
     subject_1 = int(sys.argv[3])               # soggetto dell'encoder da valutare
-    subject_student_1_data = int(sys.argv[4])  # 0 = GOD, 1 = NSD
+    subject_student_1_data = int(sys.argv[4])  # 0 = GOD, 1 = NSD, 2 = LAION (split da B2B_LAION_SPLIT)
     teacher_subject = int(sys.argv[5])         # servono solo per caricare i dati come in addestramento
     teacher_subject_data = int(sys.argv[6])
     exp_array_s = [int(sys.argv[7])]

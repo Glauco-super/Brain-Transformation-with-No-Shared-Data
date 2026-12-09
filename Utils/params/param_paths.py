@@ -58,6 +58,16 @@ GOD_EXT_TEST_NPZ = _env('B2B_GOD_EXT_TEST', None)
 # NSD: cartella con i .pt di tutti i soggetti (FMRI_ordered_10k_..., maschere, ...).
 NSD_DATA_DIR = os.path.join(_env('B2B_NSD_DIR', _PROCESSED + '/NSD'), '')   # con '/' finale
 
+# LAION-fMRI (dataset 2, fase 2): cartella dei .pt costruiti da preproc/build_laion_data.py (formato NSD,
+# voxel nativi T1w 1.8 mm) e split da usare, cioe' la sottocartella splits/<split>/ con le maschere:
+#   B2B_LAION_DIR     cartella dei dati (predefinita: processed/LAION/T1w)
+#   B2B_LAION_SPLIT   'tau' (split ufficiale del pacchetto, predefinito) o 'random' (split casuale globale)
+# Lo split entra nel nome dei pesi ('_LAION-tau', '_LAION-random'): vedi Utils/dataset_ids.py.
+LAION_DATA_DIR = os.path.join(_env('B2B_LAION_DIR', _PROCESSED + '/LAION/T1w'), '')
+LAION_SPLIT = _env('B2B_LAION_SPLIT', 'tau')
+LAION_FUNC_TYPE = 'T1w1pt8'                  # nei nomi dei file, al posto di 'fsaverage' di NSD
+LAION_PROC_TYPE = 'betas_glmsingle_typed'    # beta GLMsingle TYPED (FITHRF_GLMDENOISE_RR) di LAION
+
 # ---------------------------------------------------------------------------
 # Modelli (pesi .hdf5). Nel codice originale tutto stava in data/GOD_encoders,
 # data/NSD_encoders e data/Transformations. Qui si separano:
@@ -65,7 +75,7 @@ NSD_DATA_DIR = os.path.join(_env('B2B_NSD_DIR', _PROCESSED + '/NSD'), '')   # co
 #                   train_encoder.py, encoder dei due soggetti in train_transformation.py;
 #   MODELS_OUT_DIR  dove si SCRIVONO i pesi addestrati dall'esecuzione (encoder studenti,
 #                   trasformazioni).
-# Ognuna contiene le sottocartelle GOD_encoders/, NSD_encoders/, Transformations/.
+# Ognuna contiene le sottocartelle GOD_encoders/, NSD_encoders/, LAION_encoders/, Transformations/.
 # Organizzazione prevista in MODELS_DIR:
 #   base/        encoder di partenza (fase A, senza insegnante), copiati anche in home
 #   fig6a/, fig4/, ...   una cartella per esperimento (B2B_MODELS_OUT=.../<esperimento>)

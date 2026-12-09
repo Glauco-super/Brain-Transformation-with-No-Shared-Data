@@ -6,7 +6,7 @@ transf_loss_l2 = True
 enc_loss_l2 = True
 transf_l1_reg = 0
 ablation_num = 0 ## 0 no ablation
-locally_connected = [0,1] # [old 0/1, NSD, 0/1]
+locally_connected = [0,1,1] # [old 0/1, NSD, 0/1] ; indice = dataset (0 GOD, 1 NSD, 2 LAION come NSD)
 share_non_share_param = 2
 exp_teacher_s_ns = [-1,-1] # how many example train on and how many you need to train with shared and non shared
 encoder_transf_run = 1

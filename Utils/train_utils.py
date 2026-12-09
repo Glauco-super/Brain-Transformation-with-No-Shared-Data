@@ -2,6 +2,8 @@ import os
 from time import time
 from Utils.load_utils_Kami_new import get_data_newK
 from Utils.NSD_load_utils import *
+# Dataset 2 = LAION (fase 2): trattato come NSD dove il codice distingueva NSD (1) da GOD (0). Vedi Utils/dataset_ids.py.
+from Utils.dataset_ids import nsd_like, weights_tag, encoders_kind, load_nsd_like, check_supported
 from Models.encoder_model import encoder_param as encoder_param_old
 from Models.encoder_model_NSD import *
 import scipy.stats as stat
@@ -70,7 +72,7 @@ def calc_fac_from_encoder_transf_run(encoder_transf_run,ref):
 def calc_data_type_param(encoder_transf_run,share_non_share_param,exp_array_s,exp_array_ns,exp_array_s_2,exp_array_ns_2,exp_teacher,s1_data,s2_data,teacher_data):
     Voxel_to_choose = 5000 # used only for old
 
-    if(s1_data == 1):
+    if nsd_like(s1_data):
         num_n_1 = 32
         scale_1 = 0.1
         l2_reg_dct_1 = {100: 3e-2,200:3e-2, 400:1e-2, 700:1e-2, 1600:5e-3, 3200:3e-3 ,6400:1e-3,6600:1e-3,7100:1e-3}
@@ -101,7 +103,7 @@ def calc_data_type_param(encoder_transf_run,share_non_share_param,exp_array_s,ex
             exp_array_ns = [0,0,0,0,0,0,0,0]
         l2_reg_dct_1 = {300: 1e-2,600:1e-2, 900:5e-3, 1200:5e-3, 2400:1e-3, 3600:1e-3, 4800:1e-3 ,6000:1e-3}
     if(encoder_transf_run == 1):
-        if(s2_data ==1):
+        if nsd_like(s2_data):
             num_n_2 = 32
             scale_2 = 0.1
             l2_reg_dct_2 = {100: 3e-2,200:3e-2, 400:1e-2, 700:1e-2, 1600:5e-3, 3200:3e-3 ,6400:1e-3,6600:1e-3,7100:1e-3}
@@ -110,9 +112,9 @@ def calc_data_type_param(encoder_transf_run,share_non_share_param,exp_array_s,ex
             scale_2 = 0.5
             l2_reg_dct_2 = {300: 1e-2,600:1e-2, 900:5e-3, 1200:5e-3, 2400:1e-3, 3600:1e-3, 4800:1e-3 ,6000:1e-3}
 
-        if(s1_data != s2_data): # Between datasets
+        if(nsd_like(s1_data) != nsd_like(s2_data)): # Between datasets (GOD <-> NSD/LAION)
             if((exp_array_s_2[0] == -2)|(exp_array_ns_2[0] == -2)): # Has no input 
-                if(s1_data == 1):
+                if nsd_like(s1_data):
                    exp_array_s = [700] 
                    exp_array_ns = [6400] 
                    exp_array_s_2 = [6000] 
@@ -126,7 +128,7 @@ def calc_data_type_param(encoder_transf_run,share_non_share_param,exp_array_s,ex
             exp_array_s_2 = exp_array_s
             exp_array_ns_2 = exp_array_ns
     else:
-        if(teacher_data ==1):
+        if nsd_like(teacher_data):
             num_n_2 = 32
             scale_2 = 0.1
             l2_reg_dct_2 = {100: 3e-2,200:3e-2, 400:1e-2, 700:1e-2, 1600:5e-3, 3200:3e-3 ,6400:1e-3,6600:1e-3,7100:1e-3}
@@ -167,11 +169,11 @@ def get_extra_teacher_text(teacher_subject,teacher_subject_data,exp_teacher_s,ex
         return extra_teacher,extra_teacher_1,extra_teacher_2,ablation_text
     if (teacher_subject != 0):
         extra_teacher = '_with_subj' + str(teacher_subject)
-        if (teacher_subject_data == 1):
+        if nsd_like(teacher_subject_data):   # '_NSD' (originale) o '_LAION-<split>'
             if(exp_teacher_s == -1): # Take all examples
-                extra_teacher = extra_teacher + '_NSD_exp_all'
+                extra_teacher = extra_teacher + weights_tag(teacher_subject_data) + '_exp_all'
             else:
-                extra_teacher = extra_teacher + '_NSD' + '_exp_s_' + str(exp_teacher_s)+ '_exp_ns_' + str(exp_teacher_ns) 
+                extra_teacher = extra_teacher + weights_tag(teacher_subject_data) + '_exp_s_' + str(exp_teacher_s)+ '_exp_ns_' + str(exp_teacher_ns) 
         else:
             extra_teacher = extra_teacher + '_exp_' + str(exp_teacher_s)
         extra_teacher_1 = extra_teacher
@@ -223,7 +225,7 @@ def prepare_all_params(encoder_transf_run,share_non_share_param,exp_array_s,exp_
             exp_s_2 = exp_array_s_2[0]
             exp_ns_2 = exp_array_ns_2[0]
             l2_reg_2 = l2_reg_dct_2[exp_s_2 + exp_ns_2]
-        elif(teacher_subject_data == 1):
+        elif nsd_like(teacher_subject_data):
             l2_reg_2 = l2_reg_dct_2[exp_t_s + exp_t_ns]
         else:
             l2_reg_2 = l2_reg_dct_2[exp_t_s]
@@ -247,19 +249,22 @@ def prepare_all_params(encoder_transf_run,share_non_share_param,exp_array_s,exp_
         dir_in_old, dir_in_NSD = model_dir(MODELS_IN_DIR, 'GOD_encoders'), model_dir(MODELS_IN_DIR, 'NSD_encoders')
         dir_1_old, dir_1_NSD = model_dir(enc1_root, 'GOD_encoders'), model_dir(enc1_root, 'NSD_encoders')
         dir_out_transf = model_dir(MODELS_OUT_DIR, 'Transformations')
-        if(subject_student_1_data == 1):
-            encoder_weights_1 = dir_1_NSD + 'encoder_weights_subj' + str(subject_1) + '_NSD_exp_s_' + str(exp_s) +\
+        # NSD: cartella NSD_encoders e '_NSD' come nell'originale; LAION: LAION_encoders e '_LAION-<split>'
+        if nsd_like(subject_student_1_data):
+            encoder_weights_1 = model_dir(enc1_root, encoders_kind(subject_student_1_data)) + 'encoder_weights_subj' + str(subject_1) +\
+                 weights_tag(subject_student_1_data) + '_exp_s_' + str(exp_s) +\
                  '_exp_ns_' + str(exp_ns) + extra_teacher_1 + ablation_text +'.hdf5'
-            extra_subj_1 = '_NSD'
+            extra_subj_1 = weights_tag(subject_student_1_data)
         else:
             encoder_weights_1 = dir_1_old + 'encoder_weights_subj' + str(subject_1) + '_exp_' + str(exp_s) +\
                   extra_teacher_1 + ablation_text + '.hdf5'  
             extra_subj_1 = ''
         if(encoder_transf_run ==1):
-            if(subject_student_2_data == 1):
-                encoder_weights_2 = dir_in_NSD + 'encoder_weights_subj' + str(subject_2) + '_NSD_exp_s_' + str(exp_s_2) +\
+            if nsd_like(subject_student_2_data):
+                encoder_weights_2 = model_dir(MODELS_IN_DIR, encoders_kind(subject_student_2_data)) + 'encoder_weights_subj' + str(subject_2) +\
+                    weights_tag(subject_student_2_data) + '_exp_s_' + str(exp_s_2) +\
                     '_exp_ns_' + str(exp_ns_2) + extra_teacher_2 + ablation_text + '.hdf5'
-                extra_subj_2 = '_NSD'
+                extra_subj_2 = weights_tag(subject_student_2_data)
             else:
                 encoder_weights_2 = dir_in_old + 'encoder_weights_subj' + str(subject_2) + '_exp_' + str(exp_s_2) +\
                     extra_teacher_2 + ablation_text +  '.hdf5'  
@@ -271,10 +276,11 @@ def prepare_all_params(encoder_transf_run,share_non_share_param,exp_array_s,exp_
                 str(subject_1) + extra_subj_1 + '_exp_' + str(exp_s_2) +'_'+ str(exp_ns_2) +'_'+ str(exp_s) +'_'+ \
                     str(exp_ns) + extra_teacher + extra_save + '.hdf5'
         else:
-            if(teacher_subject_data == 1):
-                encoder_weights_2 = dir_in_NSD + 'encoder_weights_subj' + str(teacher_subject) + '_NSD_exp_s_' + str(exp_t_s) +\
+            if nsd_like(teacher_subject_data):
+                encoder_weights_2 = model_dir(MODELS_IN_DIR, encoders_kind(teacher_subject_data)) + 'encoder_weights_subj' + str(teacher_subject) +\
+                    weights_tag(teacher_subject_data) + '_exp_s_' + str(exp_t_s) +\
                     '_exp_ns_' + str(exp_t_ns) + '_ref.hdf5'
-                extra_subj_2 = '_NSD'
+                extra_subj_2 = weights_tag(teacher_subject_data)
             else:
                 encoder_weights_2 = dir_in_old + 'encoder_weights_subj' + str(teacher_subject) + '_exp_' + str(exp_t_s) +\
                      '_ref.hdf5'  
@@ -304,7 +310,8 @@ def prepare_all_params(encoder_transf_run,share_non_share_param,exp_array_s,exp_
 
 def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_student_2_data,teacher_subject_data,subject_1,subject_2,teacher_subject,get_train_avg,exp_s,exp_s_2,\
                            exp_t_s,Voxel_to_choose, scale_1,scale_2,vgg_loss,encoder_weights_1,encoder_weights_2,ref,exp_t,exp_ns,exp_ns_2):                   
-        
+        # NSD <-> LAION non ancora supportato (vedi Utils/dataset_ids.check_supported)
+        check_supported(subject_student_1_data, subject_student_2_data if encoder_transf_run == 1 else teacher_subject_data)
         if(subject_student_1_data == 0):
             train_images_1, val_images_1, test_images_1, train_FMRI_1, val_FMRI_1, test_FMRI_1, test_FMRI_median_1, labels_train_1,\
             labels_val_1, ext_img_test_1, SNR_1, snr_inv_1, snr_1, voxel_loc_1 = \
@@ -317,7 +324,7 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
             FMRI_ordered_Averaged_1,\
                 Images_ordered_Averaged_1,Images_labels_Averaged_1,\
                                     train_mask_s,val_mask_s,test_mask_s,train_mask,val_mask,test_mask,\
-                                    shared_mas,shared_all_indexes = Load_NSD_data(subject_1)
+                                    shared_mas,shared_all_indexes = load_nsd_like(subject_1, subject_student_1_data)
             train_images_1,val_images_1,test_images_1,train_FMRI_1,val_FMRI_1,test_FMRI_1,train_labels_1,val_labels_1, test_labels_1 = Split_data_new(Images_ordered_Averaged_1,\
                 FMRI_ordered_Averaged_1,Images_labels_Averaged_1[0],train_mask,val_mask,test_mask)
         if(encoder_transf_run == 1):
@@ -333,7 +340,7 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
             else:
                 FMRI_ordered_Averaged_2,Images_ordered_Averaged_2,Images_labels_Averaged_2,\
                                     train_mask_s,val_mask_s,test_mask_s,train_mask,val_mask,test_mask,\
-                                        shared_mas,shared_all_indexes = Load_NSD_data(subject_2)
+                                        shared_mas,shared_all_indexes = load_nsd_like(subject_2, subject_student_2_data)
                 train_images_2,val_images_2,test_images_2,train_FMRI_2,val_FMRI_2,test_FMRI_2,train_labels_2,val_labels_2, test_labels_2 = Split_data_new(Images_ordered_Averaged_2,\
                     FMRI_ordered_Averaged_2,Images_labels_Averaged_2[0],train_mask,val_mask,test_mask)
         else:
@@ -349,20 +356,20 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
             else:
                 FMRI_ordered_Averaged_2,Images_ordered_Averaged_2,Images_labels_Averaged_2,\
                     train_mask_s,val_mask_s,test_mask_s,train_mask,val_mask,test_mask,\
-                    shared_mas,shared_all_indexes = Load_NSD_data(teacher_subject)
+                    shared_mas,shared_all_indexes = load_nsd_like(teacher_subject, teacher_subject_data)
                 train_images_2,val_images_2,test_images_2,train_FMRI_2,val_FMRI_2,test_FMRI_2,train_labels_2,val_labels_2, test_labels_2 = Split_data_new(Images_ordered_Averaged_2,\
                     FMRI_ordered_Averaged_2,Images_labels_Averaged_2[0],train_mask,val_mask,test_mask)
         NUM_VOXELS_1 = train_FMRI_1.shape[1]
         NUM_VOXELS_2 = train_FMRI_2.shape[1]
 
         ### load encoders
-        if(subject_student_1_data == 1):
+        if nsd_like(subject_student_1_data):
             enc_param_1 = encoder_param(NUM_VOXELS_1,c2f_l1 = scale_1 * 1e-7,c2f_gl = scale_1 * 1e-7,lc_l1 = scale_1 * 1e-7,\
                 lc_l1_out = scale_1 * 1e-7,conv_l1_reg = scale_1 * 1e-5,conv_l2_reg = scale_1 * 0.001)
         else:
             enc_param_1 = encoder_param_old(NUM_VOXELS_1,c2f_l1 = scale_1 * 5e-6,c2f_gl = scale_1 * 1e-5,lc_l1 = scale_1 * 5e-6,\
                 lc_l1_out = scale_1 * 5e-2,conv_l1_reg = scale_1 * 1e-5,conv_l2_reg = scale_1 * 0.001)
-        if(((encoder_transf_run == 1) & (subject_student_2_data == 1)) | ((encoder_transf_run == 0) & (teacher_subject_data == 1))):
+        if(((encoder_transf_run == 1) & nsd_like(subject_student_2_data)) | ((encoder_transf_run == 0) & nsd_like(teacher_subject_data))):
             enc_param_2 = encoder_param(NUM_VOXELS_2,c2f_l1 = scale_2 * 1e-7,c2f_gl = scale_2 * 1e-7,lc_l1 = scale_2 * 1e-7,\
                 lc_l1_out = scale_2 * 1e-7,conv_l1_reg = scale_2 * 1e-5,conv_l2_reg = scale_2 * 0.001) 
         else:
@@ -380,8 +387,8 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
                 encoder_model_1.load_weights(encoder_weights_1)
 
         
-        if(((encoder_transf_run == 1) & (subject_student_1_data == 1) & (subject_student_2_data == 1)) |\
-            (encoder_transf_run == 0) & (subject_student_1_data == 1) & (teacher_subject_data == 1)):
+        if(((encoder_transf_run == 1) & nsd_like(subject_student_1_data) & nsd_like(subject_student_2_data)) |\
+            (encoder_transf_run == 0) & nsd_like(subject_student_1_data) & nsd_like(teacher_subject_data)):
             train_images_1_s,val_images_1_s,test_images_1_s,train_FMRI_1_s,val_FMRI_1_s,test_FMRI_1_s,train_labels_1_s,val_labels_1_s, test_labels_1_s\
                 = Split_data_new(Images_ordered_Averaged_1,\
                 FMRI_ordered_Averaged_1,Images_labels_Averaged_1[0],train_mask_s,val_mask_s,test_mask_s,Image_labels_second_subj = Images_labels_Averaged_2[0])
@@ -394,31 +401,31 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
             mask_ns_2 = 1 - np.isin(train_labels_2,train_labels_2_s)
             train_images_2 = train_images_2[mask_ns_2 == 1]
             train_FMRI_2 = train_FMRI_2[mask_ns_2 == 1]
-        elif((encoder_transf_run == 1) & (subject_student_1_data == 0) & (subject_student_2_data == 1)):
+        elif((encoder_transf_run == 1) & (subject_student_1_data == 0) & nsd_like(subject_student_2_data)):
             train_images_2_s = train_images_1
             test_images_2_s = test_images_1
             train_FMRI_2_s = encoder_model_2.predict(train_images_1)
             test_FMRI_2_s = encoder_model_2.predict(test_images_1)
             exp_s_2 = train_images_2_s.shape[0]
-        elif((encoder_transf_run == 1) & (subject_student_1_data == 1) & (subject_student_2_data == 0)):  
+        elif((encoder_transf_run == 1) & nsd_like(subject_student_1_data) & (subject_student_2_data == 0)):  
             train_images_1_s = train_images_2
             test_images_1_s = test_images_2
             train_FMRI_1_s = encoder_model_1.predict(train_images_2)
             test_FMRI_1_s = encoder_model_1.predict(test_images_2)
             exp_s = train_images_1_s.shape[0]
-        elif((encoder_transf_run == 0) & (subject_student_1_data == 0) & (teacher_subject_data == 1)):
+        elif((encoder_transf_run == 0) & (subject_student_1_data == 0) & nsd_like(teacher_subject_data)):
             train_images_2_s = train_images_1
             test_images_2_s = test_images_1
             train_FMRI_2_s = encoder_model_2.predict(train_images_1)
             test_FMRI_2_s = encoder_model_2.predict(test_images_1)
-        elif((encoder_transf_run == 0) & (subject_student_1_data == 1) & (teacher_subject_data == 0)): 
+        elif((encoder_transf_run == 0) & nsd_like(subject_student_1_data) & (teacher_subject_data == 0)): 
             train_images_1_s = train_images_2
             test_images_1_s = test_images_2
             train_FMRI_1_s = encoder_model_1.predict(train_images_2)
             test_FMRI_1_s = encoder_model_1.predict(test_images_2)
     
         # Take only needed exmples
-        if(subject_student_1_data == 1):
+        if nsd_like(subject_student_1_data):
             if(exp_s != 0):
                 train_images_1_s = train_images_1_s[:exp_s]
                 train_FMRI_1_s = train_FMRI_1_s[:exp_s]
@@ -435,7 +442,7 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
             print('studente NSD: esempi di training effettivi %d (richiesti %d condivisi + %d non condivisi), '
                   'condivisi effettivi %d' % (len(train_FMRI_1), exp_s, exp_ns, len(train_FMRI_1_s)), flush=True)
         if(encoder_transf_run == 1):
-            if(subject_student_2_data == 1):
+            if nsd_like(subject_student_2_data):
                 if(exp_s != 0):
                     train_images_2_s = train_images_2_s[:exp_s_2]
                     train_FMRI_2_s = train_FMRI_2_s[:exp_s_2]
@@ -450,8 +457,8 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
                 print('soggetto 2 NSD: esempi di training effettivi %d (richiesti %d condivisi + %d non condivisi), '
                       'coppie per la mappa/loss fMRI-fMRI %d' % (len(train_FMRI_2), exp_s_2, exp_ns_2, len(train_FMRI_2_s)), flush=True)
         else: 
-            if(teacher_subject_data == 1):
-                if(subject_student_1_data == 1):
+            if nsd_like(teacher_subject_data):
+                if nsd_like(subject_student_1_data):
                     if(exp_s != 0):
                         train_images_2_s = train_images_2_s[:exp_s]
                         train_FMRI_2_s = train_FMRI_2_s[:exp_s]
@@ -488,7 +495,9 @@ def get_transforamtions(encoder_transf_run,train_FMRI_1_s,train_FMRI_2_s,num_n_1
     else:
         transf_net_1_to_2 = subject_transf_network(NUM_VOXELS_1, NUM_VOXELS_2, name='subject_transf_1_to_2',
                                                  param_l1=transf_l1_reg, param_l2=l2_reg_1)
-    cur_ind_locally = ((encoder_transf_run == 1) & subject_student_2_data) | ((encoder_transf_run == 0) & teacher_subject_data)
+    # Originale: ((run == 1) & s2_data) | ((run == 0) & teacher_data), uguale a questa per i dataset 0/1;
+    # con & bit a bit darebbe 0 per LAION (True & 2 == 0), quindi si usa direttamente l'indice del dataset.
+    cur_ind_locally = subject_student_2_data if encoder_transf_run == 1 else teacher_subject_data
     if(locally_connected[cur_ind_locally]):
         transf_net_2_to_1 = subject_transf_network_lc(NUM_VOXELS_2, NUM_VOXELS_1, MAP_2_to_1, num_n=num_n_2,
                                                     lc_l1_out=transf_l1_reg, lc_l2_out=l2_reg_2, name='subject_transf_lc_2_to_1')

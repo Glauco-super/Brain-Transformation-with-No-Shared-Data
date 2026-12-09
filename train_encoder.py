@@ -28,9 +28,9 @@ if __name__ == '__main__':
     
 
     subject_1 = eval(sys.argv[2]) # subject 1 number
-    subject_student_1_data = eval(sys.argv[3]) # Subject 1 data type : 0- ImageNet dataset,  1 - NSD
+    subject_student_1_data = eval(sys.argv[3]) # Subject 1 data type : 0- ImageNet dataset,  1 - NSD, 2 - LAION
     teacher_subject = eval(sys.argv[4]) # 0 no SS, else SS with which subject
-    teacher_subject_data = eval(sys.argv[5]) # Subject data: 0- ImageNet dataset,  1 - NSD
+    teacher_subject_data = eval(sys.argv[5]) # Subject data: 0- ImageNet dataset,  1 - NSD, 2 - LAION
     ref = eval(sys.argv[6]) # 0 - using SS (Self Supervised), 1- refrence, not using SS
     exp_array_s = [eval(sys.argv[7])] # shared example number
     exp_array_ns = [eval(sys.argv[8])] # non-shared example number
@@ -53,10 +53,8 @@ if __name__ == '__main__':
             transf_weights_2_to_1 = transf_weights_2_to_1.replace('.hdf5', '_' + run_tag + '.hdf5')
         print('run tag: ' + run_tag + ' -> pesi salvati in ' + encoder_weights_1)
 
-    if(subject_student_1_data==1):
-        dataset = 'NSD'
-    else:
-        dataset = 'GOD'
+    from Utils.dataset_ids import dataset_name
+    dataset = dataset_name(subject_student_1_data)   # GOD, NSD o 'LAION (split <B2B_LAION_SPLIT>)'
     print('Training Encoder Subject ' +str(subject_1) +',Dataset ' + str(dataset) + ', shared_examples=' + str(exp_s) + ', nonshared_examples='+str(exp_ns) + '  ' + \
           extra_teacher.split('_exp')[0][1:])
 
@@ -165,11 +163,13 @@ if __name__ == '__main__':
     if results_dir:
         import csv
         from Utils.seeds import get_seed
+        from Utils.dataset_ids import laion_split_used
         os.makedirs(results_dir, exist_ok=True)
         row = {'student': subject_1, 'student_data': subject_student_1_data,
                'teacher': 0 if ref == 1 else teacher_subject,
                'teacher_data': -1 if ref == 1 else teacher_subject_data,
                'ref': ref, 'exp_s': exp_s, 'exp_ns': exp_ns,
+               'laion_split': laion_split_used(subject_student_1_data, teacher_subject_data),
                'run_tag': run_tag, 'seed': get_seed(),
                'slurm_job': os.environ.get('SLURM_JOB_ID', ''),
                'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
