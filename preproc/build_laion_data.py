@@ -14,7 +14,8 @@ Scelte (decise il 07/12/2026, vedi il documento di progetto claude/laion-fase2-p
   id globali    label = riga di task-images_metadata.csv + 1 (in base 1, come gli id NSD): le maschere sono
                 vettori float64 lunghi N+1 indicizzati con la label, come quelle della demo NSD (73001).
   divisioni     tau: split ufficiale del pacchetto (pool "pooled", identico per tutti i soggetti, 80/20);
-                random: split globale casuale con la stessa frazione di test di tau, stratificato condivise/uniche.
+                random: split globale casuale con la stessa frazione di test di tau, stratificato condivise/uniche;
+                i duplicati esatti (stessi pixel) restano dalla stessa parte.
                 In entrambi: le 240 immagini NSD e le 371 OOD sono escluse da train, val e test (maschere a parte
                 nsd240_mask.pt e ood_mask.pt). Validazione: --val-frac dell'addestramento, stratificata.
   righe         immagini viste almeno una volta nelle sessioni scelte (--sessions), prima le condivise
@@ -93,24 +94,59 @@ def load_metadata(laion_dir):
     md = pd.read_csv(glob_one(os.path.join(laion_dir, '**', 'task-images_metadata.csv'), 'metadata'))
     md = md.reset_index(drop=True)
     md.insert(0, 'label', np.arange(1, len(md) + 1))
-    ds = md['dataset'].astype(str).str.lower()
+    # valori di dataset (pilota 10/12/2026): LAION, THINGSplus, THINGS, OOD, NSD
+    ds = md['dataset'].astype(str).str.strip().str.upper()
     md['is_shared'] = md['unique_or_shared'].astype(str).str.lower().str.startswith('shared')
-    md['is_nsd'] = ds.str.contains('nsd')
-    md['is_ood'] = ds.str.contains('ood')
+    md['is_nsd'] = ds == 'NSD'
+    md['is_ood'] = ds == 'OOD'
+    if md['is_nsd'].sum() != 240 or md['is_ood'].sum() != 371:
+        print('ATTENZIONE: NSD %d (attese 240), OOD %d (attese 371)' % (md['is_nsd'].sum(), md['is_ood'].sum()))
     if md['image_name'].duplicated().any():
         raise SystemExit('nomi di immagine duplicati nel metadata')
     return md
 
 
 # ----------------------------------------------------------------------------------------------- divisioni
-def stratified_pick(labels, is_shared, frac, rng):
-    """Sceglie una frazione frac di labels, separatamente tra condivise e uniche."""
+def stratified_pick(labels, is_shared, frac, rng, groups=None):
+    """Sceglie circa una frazione frac di labels, separatamente tra condivise e uniche.
+    groups (opzionale, uno per label): immagini dello stesso gruppo (duplicati) vengono scelte o
+    scartate insieme; un gruppo con almeno un'immagine condivisa conta tra le condivise.
+    Senza groups ogni immagine e' un gruppo a se'."""
+    labels = np.asarray(labels)
+    groups = labels if groups is None else np.asarray(groups)
+    g_shared = {}
+    for g, s in zip(groups, is_shared):
+        g_shared[g] = g_shared.get(g, False) or bool(s)
+    flag_of = np.array([g_shared[g] for g in groups])
     out = []
     for flag in (True, False):
-        pool = np.sort(labels[is_shared == flag])
-        k = int(round(frac * len(pool)))
-        out.append(rng.permutation(pool)[:k])
+        m = flag_of == flag
+        lab, grp = labels[m], groups[m]
+        k = int(round(frac * len(lab)))
+        ug, size = np.unique(grp, return_counts=True)
+        size_of = dict(zip(ug, size))
+        chosen, n = [], 0
+        for g in rng.permutation(ug):
+            if n >= k:
+                break
+            chosen.append(g)
+            n += size_of[g]
+        out.append(lab[np.isin(grp, chosen)])
     return np.sort(np.concatenate(out))
+
+
+def duplicate_groups(laion_dir, names):
+    """Gruppo di duplicati esatti per immagine: md5 dei pixel dell'immagine come mostrata.
+    Il pacchetto LAION non espone i duplicati che usa nei suoi split (pilota 10/12/2026)."""
+    import hashlib
+    stim = load_stimuli_any(laion_dir)
+    h = []
+    for i, name in enumerate(names):
+        h.append(hashlib.md5(np.asarray(stim.images.get(name).convert('RGB')).tobytes()).hexdigest())
+        if (i + 1) % 5000 == 0:
+            print('  impronte immagini %d/%d' % (i + 1, len(names)), flush=True)
+    _, gid = np.unique(np.array(h), return_inverse=True)
+    return gid
 
 
 def masks_from_sets(n, train, val, test, shared_labels):
@@ -166,9 +202,19 @@ def build_splits(a):
     tau_tr, tau_te = tau_tr[keep[tau_tr]], tau_te[keep[tau_te]]
     test_frac = len(tau_te) / float(len(tau_tr) + len(tau_te))
 
-    rng = np.random.default_rng(a.seed)
+    # duplicati esatti tra le immagini utilizzabili: nello split casuale restano dalla stessa parte
     u_lab, u_sh = lab[usable], shared[usable]
-    rnd_te = stratified_pick(u_lab, u_sh, test_frac, rng)
+    gid = duplicate_groups(a.laion_dir, md['image_name'].to_numpy()[usable])
+    n_grp_dup = int((np.bincount(gid) > 1).sum())
+    grp_of = np.zeros(n + 1, np.int64); grp_of[u_lab] = gid
+    te_mask = np.zeros(n + 1, bool); te_mask[tau_te] = True
+    cnt = np.bincount(gid)
+    n_te = np.bincount(gid, weights=te_mask[u_lab].astype(float))
+    split_grp = int(((n_te > 0) & (n_te < cnt)).sum())     # gruppi con immagini sia in train sia in test
+    print('duplicati esatti: %d gruppi con piu di un\'immagine (%d immagini); gruppi divisi tra train e test in tau: %d'
+          % (n_grp_dup, int(np.bincount(gid)[np.bincount(gid) > 1].sum()), split_grp), flush=True)
+    rng = np.random.default_rng(a.seed)
+    rnd_te = stratified_pick(u_lab, u_sh, test_frac, rng, groups=gid)
     rnd_tr = np.setdiff1d(u_lab, rnd_te)
 
     summary = {'n_images': n, 'nsd': int(nsd.sum()), 'ood': int(ood.sum()), 'usable': int(usable.sum()),
@@ -177,7 +223,7 @@ def build_splits(a):
     is_sh = np.zeros(n + 1, bool); is_sh[sh_lab] = True
     for name, (tr, te) in (('tau', (tau_tr, tau_te)), ('random', (rnd_tr, rnd_te))):
         rng_v = np.random.default_rng(a.seed + 1)
-        va = stratified_pick(tr, is_sh[tr], a.val_frac, rng_v)
+        va = stratified_pick(tr, is_sh[tr], a.val_frac, rng_v, groups=grp_of[tr])
         tr = np.setdiff1d(tr, va)
         assert not (set(tr) & set(va) or set(tr) & set(te) or set(va) & set(te))
         d = os.path.join(out, 'splits', name)
@@ -212,14 +258,19 @@ def load_split_masks(out_dir, n):
 
 # ----------------------------------------------------------------------------------------------- lettura NIfTI
 def nifti_layout(path):
-    """(shape, dtype, offset dei dati, slope, intercept) dall'header NIfTI."""
+    """(shape, dtype, offset dei dati, slope, intercept) come li usa nibabel per leggere i dati.
+    Si prendono dall'ArrayProxy (img.dataobj) e non dall'header: i beta LAION hanno vox_offset = 0
+    nell'header (pilota 10/12/2026), e nibabel lo corregge al vero inizio dei dati."""
     import nibabel as nib
     img = nib.load(path)
-    h = img.header
-    slope, inter = h.get_slope_inter()
+    p = img.dataobj
+    if getattr(p, 'order', 'F') != 'F':
+        raise SystemExit('%s: ordine dei dati %s, atteso F' % (path, p.order))
+    slope = getattr(p, 'slope', 1.0)
+    inter = getattr(p, 'inter', 0.0)
     slope = 1.0 if slope is None or not np.isfinite(slope) or slope == 0 else float(slope)
     inter = 0.0 if inter is None or not np.isfinite(inter) else float(inter)
-    return tuple(int(s) for s in img.shape), h.get_data_dtype(), int(h.get_data_offset()), slope, inter
+    return tuple(int(s) for s in img.shape), np.dtype(p.dtype), int(p.offset), slope, inter
 
 
 def _open_gz(path):
@@ -277,22 +328,27 @@ def session_files(laion_dir, subj, ses):
 
 
 def read_trials(tsv, n_vol, name2lab):
-    """-> label di ogni volume (array lungo n_vol), in ordine di volume."""
+    """-> label di ogni volume (array lungo n_vol), in ordine di volume.
+    Nel trials.tsv di LAION (pilota 10/12/2026) beta_index e' la posizione del trial DENTRO il run
+    (0..86, 12 run da 87 trial = 1044): la riga k del tsv e' il volume k del NIfTI, con i trial in ordine
+    di run e poi di beta_index, cioe' in ordine cronologico. Qui si verifica che sia cosi'."""
     import pandas as pd
     t = pd.read_csv(tsv, sep='\t')
-    if 'beta_index' in t:
+    if len(t) != n_vol:
+        raise SystemExit('%s: %d trial ma %d volumi' % (tsv, len(t), n_vol))
+    if {'run', 'beta_index'} <= set(t.columns):
+        run = t['run'].to_numpy().astype(int)
         bi = t['beta_index'].to_numpy().astype(int)
-        bi = bi - bi.min() if bi.min() in (0, 1) else bi
-    else:
-        bi = np.arange(len(t))
-    if len(t) != n_vol or not np.array_equal(np.sort(bi), np.arange(n_vol)):
-        raise SystemExit('%s: %d trial / beta_index non coerenti con %d volumi' % (tsv, len(t), n_vol))
+        order_ok = np.all(np.diff(run) >= 0)
+        for r in np.unique(run):
+            b = bi[run == r]
+            order_ok &= np.array_equal(b, np.arange(len(b)))
+        if not order_ok:
+            raise SystemExit('%s: righe non in ordine (run, beta_index = 0..n-1 in ogni run)' % tsv)
     miss = set(t['label']) - set(name2lab)
     if miss:
         raise SystemExit('%s: %d label non nel metadata, es. %s' % (tsv, len(miss), list(miss)[:3]))
-    labs = np.zeros(n_vol, np.int64)
-    labs[bi] = [name2lab[x] for x in t['label']]
-    return labs
+    return np.array([name2lab[x] for x in t['label']], np.int64)
 
 
 # ----------------------------------------------------------------------------------------------- calcolo
@@ -381,19 +437,23 @@ def accumulate_session(Z, rows_t, rep_t, S, S4, s4_pos, Q, q_pos, max_reps):
 
 
 # ----------------------------------------------------------------------------------------------- immagini
+def load_stimuli_any(laion_dir):
+    import laion_fmri.stimuli as st
+    for dd in (laion_dir, os.path.join(laion_dir, 'stimuli'), None):
+        try:
+            return st.load_stimuli(dd)
+        except Exception:
+            continue
+    raise SystemExit('stimoli non trovati')
+
+
 def prepare_images(laion_dir, names, size=112):
+    """images.get restituisce gia' l'immagine come mostrata (RGB; le OOD composte sul grigio 128,
+    pilota 10/12/2026); la composizione qui sotto resta solo come sicurezza."""
     from PIL import Image
     import laion_fmri.stimuli as st
     from Utils.image_functions import image_prepare
-    stim = None
-    for dd in (laion_dir, os.path.join(laion_dir, 'stimuli'), None):
-        try:
-            stim = st.load_stimuli(dd)
-            break
-        except Exception:
-            continue
-    if stim is None:
-        raise SystemExit('stimoli non trovati')
+    stim = load_stimuli_any(laion_dir)
     out = np.zeros((len(names), size, size, 3), np.uint8)
     n_alpha = 0
     for i, name in enumerate(names):
@@ -432,9 +492,9 @@ def compare_with_laion_nc(a, subj, idx, ncsnr, sel, bad, affine, shape3):
                     'overlap_top': round(len(np.intersect1d(sel, top_theirs)) / float(len(sel)), 4),
                     'NC_medio_scelti_loro': round(float(np.mean(theirs[sel])), 3),
                     'NC4_medio_scelti_nostro': round(float(np.mean(ours[sel])), 3)}
-    rois = [p for p in glob.glob(os.path.join(a.laion_dir, 'derivatives', 'rois', 'sub-%02d' % subj, '**',
-                                              '*general*.nii*'), recursive=True)
-            if 'dorsal' not in p and 'lateral' not in p and 'ventral' not in p and 'EVC' not in p]
+    # griglia dei beta (res-1pt8); esiste anche una versione res-1pt5 su un'altra griglia
+    rois = glob.glob(os.path.join(a.laion_dir, 'derivatives', 'rois', 'sub-%02d' % subj, '**',
+                                  '*res-1pt8_label-laiongeneral_mask.nii*'), recursive=True)
     if rois:
         g, _ = load_volume_flat(sorted(rois)[0], idx)
         rep['laion_general'] = {'file': os.path.basename(sorted(rois)[0]), 'voxel_roi_in_brain': int((g > 0).sum()),
