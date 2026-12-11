@@ -28,11 +28,11 @@ if __name__ == '__main__':
     
 
     subject_1 = eval(sys.argv[2]) # subject 1 number
-    subject_student_1_data = eval(sys.argv[3]) # Subject 1 data type : 0- ImageNet dataset,  1 - NSD
+    subject_student_1_data = eval(sys.argv[3]) # Subject 1 data type : 0- ImageNet dataset,  1 - NSD, 2 - LAION
     subject_2 = eval(sys.argv[4]) 
     subject_student_2_data = eval(sys.argv[5])
     teacher_subject = eval(sys.argv[6]) # 0 no SS, else SS with which subject
-    teacher_subject_data = eval(sys.argv[7]) # Subject data: 0- ImageNet dataset,  1 - NSD
+    teacher_subject_data = eval(sys.argv[7]) # Subject data: 0- ImageNet dataset,  1 - NSD, 2 - LAION
     ref = eval(sys.argv[8]) # 0 - using SS (Self Supervised), 1- refrence, not using SS
     exp_array_s = [eval(sys.argv[9])] # shared example number
     exp_array_ns = [eval(sys.argv[10])] # non-shared example number
@@ -58,14 +58,9 @@ if __name__ == '__main__':
         transf_weights_2_to_1 = transf_weights_2_to_1.replace('.hdf5', '_' + run_tag + '_rev.hdf5')
         print('run tag: ' + run_tag)
 
-    if(subject_student_1_data==1):
-        dataset_1 = 'NSD'
-    else:
-        dataset_1 = 'GOD'
-    if(subject_student_2_data==1):
-        dataset_2 = 'NSD'
-    else:
-        dataset_2 = 'GOD'
+    from Utils.dataset_ids import dataset_name
+    dataset_1 = dataset_name(subject_student_1_data)   # GOD, NSD o 'LAION (split <B2B_LAION_SPLIT>)'
+    dataset_2 = dataset_name(subject_student_2_data)
     print('Training Transformation from Subject ' +str(subject_1) +',Dataset ' + str(dataset_1) + ', shared_examples=' + str(exp_s) + ', nonshared_examples='+str(exp_ns))
     print('Training Transformation to Subject ' +str(subject_2) +',Dataset ' + str(dataset_2) + ', shared_examples=' + str(exp_s_2) + ', nonshared_examples='+str(exp_ns_2))
     if (ref == 0):
@@ -165,8 +160,26 @@ if __name__ == '__main__':
                                                     num_ext_per_class=50,
                                                     ignore_test_fmri_labels=None, max_shift_enc=0)  # ,#)
     # Train model
+    # Passi per epoca (aggiunta nostra, per la diagnostica della Fig. 4). Nell'originale un'epoca e' lunga
+    # len(loader_train) = min(coppie "condivise" // batch, non condivisi sogg.2 // batch): con exp_s = 0 le coppie
+    # sono al massimo 1000, quindi da 1600 a 6400 non condivisi l'addestramento fa sempre 31 passi per epoca
+    # (930 in tutto) e vede solo una parte dei dati. B2B_STEPS_PER_EPOCH (non impostata = originale):
+    #   ns  -> max(originale, esempi di training del soggetto 1 // batch): un'epoca = un passaggio sui suoi dati
+    #   xK  -> originale moltiplicato per K (es. x4)
+    # Il calendario del learning rate (step_decay) resta legato alle epoche, quindi non cambia.
+    steps_mode = os.environ.get('B2B_STEPS_PER_EPOCH', '').strip()
+    steps_orig = len(loader_train)
+    if steps_mode == 'ns':
+        steps_per_epoch = max(steps_orig, len(train_FMRI_1) // batch_size)
+    elif steps_mode.startswith('x'):
+        steps_per_epoch = int(round(steps_orig * float(steps_mode[1:])))
+    else:
+        steps_per_epoch = steps_orig
+    print('passi per epoca: %d (originale %d, B2B_STEPS_PER_EPOCH=%s), epoche %d'
+          % (steps_per_epoch, steps_orig, steps_mode or 'non impostata', epochs), flush=True)
     print("fitting...")
     model.fit_generator(loader_train, validation_data=loader_test, epochs=epochs, verbose=0,
+                        steps_per_epoch=steps_per_epoch,
                         callbacks=callback_list, workers=1, use_multiprocessing=True)  # epochs
     #save models (spostato prima della valutazione: se la valutazione fallisce, i pesi addestrati non vanno persi)
     print("saving weights...")
@@ -189,6 +202,7 @@ if __name__ == '__main__':
     if results_dir and encoder_transf_run == 1:
         import csv
         from Utils.seeds import get_seed
+        from Utils.dataset_ids import laion_split_used
         print('Direzione inversa (2->1), solo per i CSV:')
         res_rev = test_model_and_print(transf_net_2_to_1, test_FMRI_2_s, test_FMRI_1_s, bacth_size=16, num_batches=30)
         os.makedirs(results_dir, exist_ok=True)
@@ -196,8 +210,10 @@ if __name__ == '__main__':
                'teacher': 0 if ref == 1 else teacher_subject,
                'teacher_data': -1 if ref == 1 else teacher_subject_data,
                'ref': ref, 'exp_s': exp_s, 'exp_ns': exp_ns, 'exp_s_2': exp_s_2, 'exp_ns_2': exp_ns_2,
+               'laion_split': laion_split_used(subject_student_1_data, subject_student_2_data, teacher_subject_data),
                'n_train_1': len(train_FMRI_1), 'n_train_2': len(train_FMRI_2),
                'n_pairs_1': len(train_FMRI_1_s), 'n_pairs_2': len(train_FMRI_2_s),
+               'steps_per_epoch': steps_per_epoch, 'epochs': epochs,
                'run_tag': run_tag, 'seed': get_seed(),
                'slurm_job': os.environ.get('SLURM_JOB_ID', ''),
                'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
