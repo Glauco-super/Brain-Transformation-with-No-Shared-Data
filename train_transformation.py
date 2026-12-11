@@ -165,8 +165,26 @@ if __name__ == '__main__':
                                                     num_ext_per_class=50,
                                                     ignore_test_fmri_labels=None, max_shift_enc=0)  # ,#)
     # Train model
+    # Passi per epoca (aggiunta nostra, per la diagnostica della Fig. 4). Nell'originale un'epoca e' lunga
+    # len(loader_train) = min(coppie "condivise" // batch, non condivisi sogg.2 // batch): con exp_s = 0 le coppie
+    # sono al massimo 1000, quindi da 1600 a 6400 non condivisi l'addestramento fa sempre 31 passi per epoca
+    # (930 in tutto) e vede solo una parte dei dati. B2B_STEPS_PER_EPOCH (non impostata = originale):
+    #   ns  -> max(originale, esempi di training del soggetto 1 // batch): un'epoca = un passaggio sui suoi dati
+    #   xK  -> originale moltiplicato per K (es. x4)
+    # Il calendario del learning rate (step_decay) resta legato alle epoche, quindi non cambia.
+    steps_mode = os.environ.get('B2B_STEPS_PER_EPOCH', '').strip()
+    steps_orig = len(loader_train)
+    if steps_mode == 'ns':
+        steps_per_epoch = max(steps_orig, len(train_FMRI_1) // batch_size)
+    elif steps_mode.startswith('x'):
+        steps_per_epoch = int(round(steps_orig * float(steps_mode[1:])))
+    else:
+        steps_per_epoch = steps_orig
+    print('passi per epoca: %d (originale %d, B2B_STEPS_PER_EPOCH=%s), epoche %d'
+          % (steps_per_epoch, steps_orig, steps_mode or 'non impostata', epochs), flush=True)
     print("fitting...")
     model.fit_generator(loader_train, validation_data=loader_test, epochs=epochs, verbose=0,
+                        steps_per_epoch=steps_per_epoch,
                         callbacks=callback_list, workers=1, use_multiprocessing=True)  # epochs
     #save models (spostato prima della valutazione: se la valutazione fallisce, i pesi addestrati non vanno persi)
     print("saving weights...")
@@ -198,6 +216,7 @@ if __name__ == '__main__':
                'ref': ref, 'exp_s': exp_s, 'exp_ns': exp_ns, 'exp_s_2': exp_s_2, 'exp_ns_2': exp_ns_2,
                'n_train_1': len(train_FMRI_1), 'n_train_2': len(train_FMRI_2),
                'n_pairs_1': len(train_FMRI_1_s), 'n_pairs_2': len(train_FMRI_2_s),
+               'steps_per_epoch': steps_per_epoch, 'epochs': epochs,
                'run_tag': run_tag, 'seed': get_seed(),
                'slurm_job': os.environ.get('SLURM_JOB_ID', ''),
                'time': datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
