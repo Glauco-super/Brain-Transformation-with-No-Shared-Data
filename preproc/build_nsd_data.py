@@ -63,6 +63,7 @@ def seen_positions(master, n_sess):
 def build(a):
     s = a.subj
     n_sess = a.n_sess or N_SESS_AUTHORS[s]
+    TAG = '_%s_betas_fithrf_GLMdenoise_RR' % a.space     # nomi dei file: fsaverage o func1pt8mm (spazio nativo)
     out = a.out_dir.rstrip('/') + '/'
     os.makedirs(out, exist_ok=True)
     t0 = time.time()
@@ -95,7 +96,23 @@ def build(a):
     torch.save(torch.from_numpy(imgs), out + 'Images_ordered_10k_subj0%d%s.pt' % (s, TAG))
     del imgs
 
-    # --- vertici: top-5000 per emisfero per ncsnr di NSD, ordine crescente
+    if a.space == 'func1pt8mm':
+        cols, beta_dir = select_native_voxels(a, s)
+    else:
+        cols, beta_dir = select_fsaverage_vertices(a, s)
+
+    # --- fMRI: z-score per sessione (ddof=1) sulle colonne scelte, media sulle ripetizioni
+    fmri = average_fmri(a, s, n_sess, pos, master, beta_dir, cols, t0)
+    torch.save(torch.from_numpy(fmri), out + 'FMRI_ordered_10k_subj0%d%s.pt' % (s, TAG))
+    if a.space == 'func1pt8mm':
+        np.save(out + 'voxels_subj0%d.npy' % s, cols)     # indici dei voxel nel volume 1,8 mm appiattito (ordine C)
+    else:
+        np.save(out + 'vertices_subj0%d.npy' % s, cols)   # indici fsaverage (lh 0..163841, rh +163842)
+    _finish(a, s, out, labels, subjectim, master, t0)
+
+
+def select_fsaverage_vertices(a, s):
+    """Vertici fsaverage: top-5000 per emisfero per ncsnr di NSD (o quelli di --vertices-file), ordine crescente."""
     beta_dir = [os.path.dirname(h) for h in glob.glob(os.path.join(a.nsd_dir, '**', 'lh.betas_session01.mgh'), recursive=True)
                 if 'subj%02d' % s in h and 'fsaverage' in h and 'betas_fithrf_GLMdenoise_RR' in h][0]
     cols = []
@@ -118,8 +135,46 @@ def build(a):
         cols = np.load(a.vertices_file).astype(np.int64)
         print('vertici da %s: %d (in comune con i migliori del soggetto: %d)'
               % (a.vertices_file, len(cols), len(np.intersect1d(own, cols))), flush=True)
+    return cols, beta_dir
 
-    # --- fMRI: z-score per sessione (ddof=1) sui vertici scelti, media sulle ripetizioni
+
+def select_native_voxels(a, s):
+    """Spazio nativo del soggetto (volume func1pt8mm): i n_vox voxel con ncsnr piu' alto in tutto il volume
+    (paper, sez. 2.3: "top 10,000 voxels for NSD ... chosen from the entire brain"), in ordine di indice del
+    volume appiattito in ordine C (lo stesso usato per i beta). Con --ncsnr-thresh si tengono invece tutti i
+    voxel con ncsnr sopra la soglia (variante; nel codice degli autori c'e' NCSNR_tresh = 0.4)."""
+    beta_dir = [os.path.dirname(h) for h in glob.glob(os.path.join(a.nsd_dir, '**', 'betas_session01.nii.gz'), recursive=True)
+                if 'subj%02d' % s in h and 'func1pt8mm' in h and 'betas_fithrf_GLMdenoise_RR' in h][0]
+    nc_img = nib.load(os.path.join(beta_dir, 'ncsnr.nii.gz'))
+    nc = np.asarray(nc_img.dataobj, np.float32).reshape(-1)
+    n_nan = int(np.isnan(nc).sum())
+    nc = np.where(np.isfinite(nc), nc, -np.inf)
+    if a.ncsnr_thresh is not None:
+        cols = np.nonzero(nc > a.ncsnr_thresh)[0]
+        print('spazio nativo %s: %d voxel, ncsnr NaN %d, voxel con ncsnr > %.2f: %d'
+              % (nc_img.shape, len(nc), n_nan, a.ncsnr_thresh, len(cols)), flush=True)
+    else:
+        cols = np.sort(np.argsort(nc)[-a.n_vox:])
+        print('spazio nativo %s: %d voxel, ncsnr NaN %d, top-%d con soglia ncsnr %.4f'
+              % (nc_img.shape, len(nc), n_nan, a.n_vox, nc[cols].min()), flush=True)
+    return cols, beta_dir
+
+
+def load_session(a, beta_dir, sess, cols):
+    """Beta di una sessione sulle colonne scelte: matrice 750 x len(cols), float64."""
+    if a.space == 'func1pt8mm':
+        img = nib.load(os.path.join(beta_dir, 'betas_session%02d.nii.gz' % sess))
+        vol = np.asarray(img.dataobj)                               # X x Y x Z x 750, int16 (scala x300)
+        return vol.reshape(-1, vol.shape[-1])[cols].T.astype(np.float64)
+    parts = []
+    for hemi in ('lh', 'rh'):
+        img = nib.load(os.path.join(beta_dir, '%s.betas_session%02d.mgh' % (hemi, sess)))
+        parts.append(np.asarray(img.dataobj, np.float32).reshape(img.shape[0], -1).T)
+    return np.concatenate(parts, axis=1)[:, cols].astype(np.float64)
+
+
+def average_fmri(a, s, n_sess, pos, master, beta_dir, cols, t0):
+    """z-score per sessione (ddof=1) di ogni colonna sui 750 trial, poi media sulle ripetizioni di ogni immagine."""
     pos2row = -np.ones(10000, np.int64); pos2row[pos] = np.arange(len(pos))
     # Valori mancanti: in alcune sessioni di alcuni soggetti un vertice puo' avere NaN (voxel non
     # validi, vedi knowndataproblems.txt di NSD) o essere costante (deviazione standard 0). In quella
@@ -132,11 +187,7 @@ def build(a):
     cnt = np.zeros(len(pos), np.int64)                     # ripetizioni per riga
     bad_pairs = 0
     for sess in range(1, n_sess + 1):
-        parts = []
-        for hemi in ('lh', 'rh'):
-            img = nib.load(os.path.join(beta_dir, '%s.betas_session%02d.mgh' % (hemi, sess)))
-            parts.append(np.asarray(img.dataobj, np.float32).reshape(img.shape[0], -1).T)
-        x = np.concatenate(parts, axis=1)[:, cols].astype(np.float64)        # 750 x 10000
+        x = load_session(a, beta_dir, sess, cols)                       # 750 x colonne
         sd = x.std(0, ddof=1)
         bad = ~np.isfinite(x).all(0) | ~(sd > 0)                            # vertici non validi in questa sessione
         if bad.any():
@@ -158,9 +209,10 @@ def build(a):
           'valori medi su meno ripetizioni del solito: %d | valori senza ripetizioni valide (posti a 0): %d'
           % (cnt.min(), cnt.max(), bad_pairs, int((cnt_el < cnt[:, None]).sum()), int(empty.sum())), flush=True)
     print('fMRI %s, NaN %d' % (fmri.shape, int(np.isnan(fmri).sum())), flush=True)
-    torch.save(torch.from_numpy(fmri), out + 'FMRI_ordered_10k_subj0%d%s.pt' % (s, TAG))
-    np.save(out + 'vertices_subj0%d.npy' % s, cols)       # indici fsaverage (lh 0..163841, rh +163842)
+    return fmri
 
+
+def _finish(a, s, out, labels, subjectim, master, t0):
     # --- shared_mask (73000): id shared, dagli shared di subjectim (uguali per tutti i soggetti)
     sm = np.zeros(73000, bool); sm[subjectim[0, :1000] - 1] = True
     torch.save(sm, out + 'shared_mask.pt')
@@ -195,7 +247,8 @@ def compare(a):
     s = a.subj
     names = ['FMRI_ordered_10k_subj0%d%s.pt', 'Images_ordered_10k_subj0%d%s.pt', 'Images_ordered_10k_labels_subj0%d%s.pt',
              'iculding_ind_mask_ordered_10k_subj0%d%s.pt', 'shared_mask_ordered_10k_subj0%d%s.pt']
-    names = [n % (s, TAG) for n in names] + ['shared_mask_subj0%d.pt' % s, 'shared_all_indexes_subj0%d.pt' % s,
+    tag = '_%s_betas_fithrf_GLMdenoise_RR' % a.space
+    names = [n % (s, tag) for n in names] + ['shared_mask_subj0%d.pt' % s, 'shared_all_indexes_subj0%d.pt' % s,
                                              'shared_mask.pt'] + SPLIT_FILES
     print('\nConfronto con', a.compare, flush=True)
     for n in names:
@@ -222,6 +275,11 @@ def main():
     ap.add_argument('--vertices-file', default=None,
                     help='file .npy con gli indici fsaverage da usare per tutti (es. vertices_subj01.npy); '
                          'predefinito: i 5000 migliori per emisfero del soggetto')
+    ap.add_argument('--space', default='fsaverage', choices=['fsaverage', 'func1pt8mm'],
+                    help='fsaverage (predefinito) o func1pt8mm = spazio nativo del soggetto (volume 1,8 mm)')
+    ap.add_argument('--n-vox', type=int, default=10000, help='spazio nativo: numero di voxel per ncsnr')
+    ap.add_argument('--ncsnr-thresh', type=float, default=None,
+                    help='spazio nativo: tutti i voxel con ncsnr sopra la soglia invece dei top --n-vox')
     ap.add_argument('--split-dir', default='/scratch_share/islab/glauco.rinaldi/demo_data/Processed_data/NSD',
                     help='cartella da cui copiare le divisioni train/val/test (protocollo degli autori)')
     ap.add_argument('--compare', default=None, help='cartella della demo da confrontare (solo subj01)')
