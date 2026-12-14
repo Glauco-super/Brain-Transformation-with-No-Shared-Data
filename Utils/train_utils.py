@@ -507,7 +507,7 @@ def get_transforamtions(encoder_transf_run,train_FMRI_1_s,train_FMRI_2_s,num_n_1
     return transf_net_1_to_2,transf_net_2_to_1
 
 
-def test_model_and_print(model,x,y, bacth_size=16, num_batches=30):
+def test_model_and_print(model,x,y, bacth_size=16, num_batches=30, corr_out=None):
     num_batches = x.shape[0]//bacth_size + 1
     y_predict = np.zeros([0,y.shape[1]])
     for i in range(num_batches):
@@ -518,6 +518,10 @@ def test_model_and_print(model,x,y, bacth_size=16, num_batches=30):
     for i in range(y.shape[1]):
         corr[i] = stat.pearsonr(y[:, i], y_predict[:, i])[0]
     corr = np.nan_to_num(corr)
+    # Se corr_out e' indicato, salva la correlazione di ogni voxel (.npy, float32, ordine delle colonne
+    # dei dati): serve a confrontarla con l'ncsnr del voxel e con il tetto di rumore (tools/laion_ceiling.py).
+    if corr_out:
+        np.save(corr_out, corr.astype(np.float32))
     # etichette corrette (nell'originale 'median' e 'mean' erano scambiate)
     print('test corr mean = ' +str(np.mean(corr)))
     print('test corr median = ' +str(np.median(corr)))
