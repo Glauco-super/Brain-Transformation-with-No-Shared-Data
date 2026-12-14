@@ -53,6 +53,20 @@ def encoders_kind(d):
     return _ENC_DIRS[_check(d)]
 
 
+def laion_order_seed():
+    """Seed della permutazione fissa degli esempi di addestramento LAION (None = ordine di label)."""
+    from Utils.params.param_paths import LAION_ORDER_SEED
+    v = str(LAION_ORDER_SEED).strip().lower()
+    return None if v in ('none', 'label', 'off') else int(v)
+
+
+def laion_fixed_permutation(n, seed):
+    """Permutazione di n elementi con RandomState legacy (stabile tra versioni di NumPy: la stessa
+    permutazione si puo' ricostruire fuori dal codice di addestramento, es. tools/laion_ceiling.py)."""
+    import numpy as np
+    return np.random.RandomState(seed).permutation(n)
+
+
 def laion_split_used(*datasets):
     """Split LAION usato dall'esecuzione ('' se nessun dataset e' LAION): colonna dei CSV dei risultati."""
     return laion_split() if any(_check(d) == LAION for d in datasets) else ''

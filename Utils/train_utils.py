@@ -424,6 +424,34 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
             train_FMRI_1_s = encoder_model_1.predict(train_images_2)
             test_FMRI_1_s = encoder_model_1.predict(test_images_2)
     
+        # LAION: permutazione casuale FISSA degli esempi di addestramento prima dei tagli [:exp_ns] / [:exp_s].
+        # Senza, i primi N sarebbero i primi in ordine di label, raggruppati per sorgente (tutti LAION fino a
+        # ~1600 unici e 400 condivise). In NSD gli id sono gia' in ordine casuale, quindi la permutazione rende
+        # il taglio equivalente a quello degli autori. Seed fisso (B2B_LAION_ORDER_SEED, predefinito 0),
+        # indipendente da B2B_SEED: i sottoinsiemi sono gli stessi in tutte le ripetizioni e condizioni e sono
+        # annidati (i primi 400 sono dentro i primi 700). Non cambia nulla per GOD e NSD.
+        from Utils.dataset_ids import LAION, laion_order_seed, laion_fixed_permutation
+        order_seed = laion_order_seed()
+        s2_data = subject_student_2_data if encoder_transf_run == 1 else teacher_subject_data
+        s2_num = subject_2 if encoder_transf_run == 1 else teacher_subject
+        if order_seed is not None and LAION in (int(subject_student_1_data), int(s2_data)):
+            # non condivisi: una permutazione per soggetto (seed + 1000 * soggetto)
+            if int(subject_student_1_data) == LAION:
+                p = laion_fixed_permutation(len(train_images_1), order_seed + 1000 * subject_1)
+                train_images_1, train_FMRI_1 = train_images_1[p], train_FMRI_1[p]
+            if int(s2_data) == LAION:
+                p = laion_fixed_permutation(len(train_images_2), order_seed + 1000 * s2_num)
+                train_images_2, train_FMRI_2 = train_images_2[p], train_FMRI_2[p]
+            # condivise LAION-LAION: sono appaiate per label tra i due soggetti (np.intersect1d in
+            # Split_data_new), quindi si applica la STESSA permutazione a entrambi
+            if int(subject_student_1_data) == LAION and int(s2_data) == LAION:
+                assert len(train_images_1_s) == len(train_images_2_s), 'condivise non appaiate'
+                p = laion_fixed_permutation(len(train_images_1_s), order_seed)
+                train_images_1_s, train_FMRI_1_s = train_images_1_s[p], train_FMRI_1_s[p]
+                train_images_2_s, train_FMRI_2_s = train_images_2_s[p], train_FMRI_2_s[p]
+            print('LAION: esempi di addestramento in ordine casuale fisso (B2B_LAION_ORDER_SEED=%d)' % order_seed, flush=True)
+        elif LAION in (int(subject_student_1_data), int(s2_data)):
+            print('LAION: esempi di addestramento in ordine di label (B2B_LAION_ORDER_SEED=none)', flush=True)
         # Take only needed exmples
         if nsd_like(subject_student_1_data):
             if(exp_s != 0):

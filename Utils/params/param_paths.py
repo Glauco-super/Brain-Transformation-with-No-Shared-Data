@@ -67,6 +67,13 @@ LAION_DATA_DIR = os.path.join(_env('B2B_LAION_DIR', _PROCESSED + '/LAION/T1w'), 
 LAION_SPLIT = _env('B2B_LAION_SPLIT', 'tau')
 LAION_FUNC_TYPE = 'T1w1pt8'                  # nei nomi dei file, al posto di 'fsaverage' di NSD
 LAION_PROC_TYPE = 'betas_glmsingle_typed'    # beta GLMsingle TYPED (FITHRF_GLMDENOISE_RR) di LAION
+# Ordine degli esempi di addestramento LAION prima dei tagli [:exp_ns] / [:exp_s] (train_utils.load_data_and_encoders).
+# Le righe sono in ordine di label (= riga del metadata), che in LAION e' raggruppato per sorgente: i primi
+# 1600 unici e le prime 400 condivise sono tutti LAION, THINGSplus/THINGS stanno in fondo. Con un intero si
+# applica una permutazione casuale FISSA (stessa in tutte le esecuzioni, indipendente da B2B_SEED), come per
+# gli id NSD che sono gia' in ordine casuale; 'none' = ordine di label (comportamento del codice originale).
+#   B2B_LAION_ORDER_SEED   intero (predefinito 0) o 'none'
+LAION_ORDER_SEED = _env('B2B_LAION_ORDER_SEED', '0')
 
 # ---------------------------------------------------------------------------
 # Modelli (pesi .hdf5). Nel codice originale tutto stava in data/GOD_encoders,
