@@ -467,8 +467,11 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
                 train_FMRI_1 = train_FMRI_1[:exp_ns]
             # Il taglio [:exp_ns] / [:exp_s] non segnala se gli esempi disponibili sono meno di quelli
             # richiesti (soggetti NSD con meno sessioni): si stampano quelli effettivi.
-            print('studente NSD: esempi di training effettivi %d (richiesti %d condivisi + %d non condivisi), '
-                  'condivisi effettivi %d' % (len(train_FMRI_1), exp_s, exp_ns, len(train_FMRI_1_s)), flush=True)
+            # nome del dataset (NSD o LAION) invece di 'NSD' fisso: questo ramo vale per entrambi (nsd_like)
+            from Utils.dataset_ids import dataset_name
+            print('studente %s: esempi di training effettivi %d (richiesti %d condivisi + %d non condivisi), '
+                  'condivisi effettivi %d' % (dataset_name(subject_student_1_data), len(train_FMRI_1), exp_s, exp_ns,
+                                              len(train_FMRI_1_s)), flush=True)
         if(encoder_transf_run == 1):
             if nsd_like(subject_student_2_data):
                 if(exp_s != 0):
@@ -482,8 +485,10 @@ def load_data_and_encoders(encoder_transf_run,subject_student_1_data,subject_stu
                 # Nota: con exp_s == 0 il codice originale NON taglia i dati non condivisi del soggetto 2
                 # a exp_ns_2 (usa tutti quelli di training). Si lascia com'e' (protocollo degli autori)
                 # e si stampa il numero effettivo.
-                print('soggetto 2 NSD: esempi di training effettivi %d (richiesti %d condivisi + %d non condivisi), '
-                      'coppie per la mappa/loss fMRI-fMRI %d' % (len(train_FMRI_2), exp_s_2, exp_ns_2, len(train_FMRI_2_s)), flush=True)
+                from Utils.dataset_ids import dataset_name
+                print('soggetto 2 %s: esempi di training effettivi %d (richiesti %d condivisi + %d non condivisi), '
+                      'coppie per la mappa/loss fMRI-fMRI %d' % (dataset_name(subject_student_2_data), len(train_FMRI_2),
+                                                                 exp_s_2, exp_ns_2, len(train_FMRI_2_s)), flush=True)
         else: 
             if nsd_like(teacher_subject_data):
                 if nsd_like(subject_student_1_data):
