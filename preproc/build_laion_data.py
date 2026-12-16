@@ -25,9 +25,14 @@ Scelte (decise il 07/12/2026, vedi il documento di progetto claude/laion-fase2-p
                 ripetizioni in ordine cronologico, cosi' condivise (12 ripetizioni) e uniche (4) hanno la stessa
                 qualita' in addestramento; "_allrep" usa tutte le ripetizioni ed e' usato solo per le righe di test.
   voxel         i --n-vox (10000) voxel della brain mask (res-1pt8, stessa griglia dei beta) con ncsnr piu' alto,
-                in ordine di indice. ncsnr calcolato da noi con la formula di NSD/LAION sulle sole immagini uniche
-                che non sono di test in nessuno dei due split (niente dati di test nella selezione). Voxel con NaN
-                o costanti in qualche sessione: esclusi. Confronto con i noise ceiling forniti (4rep, 12rep, Allrep).
+                in ordine di indice. ncsnr calcolato da noi con la formula di NSD/LAION (--ncsnr-set):
+                  train  (predefinito, deciso il 16/12/2026) immagini uniche E condivise che non sono di test in
+                         nessuno dei due split, NSD e OOD escluse (riservate a test futuri), al piu' le prime
+                         --max-train-reps (4) ripetizioni: le stesse prove usate in addestramento, quindi uniche e
+                         condivise di addestramento ricevono lo stesso (piccolo) vantaggio dalla selezione;
+                  unique (versione del 10-12/12/2026) solo le uniche non di test.
+                Niente dati di test nella selezione. Voxel con NaN o costanti in qualche sessione: esclusi.
+                Confronto con i noise ceiling forniti (4rep, 12rep, Allrep).
   immagini      immagine come mostrata (PNG trasparenti composte sul grigio medio), Utils.image_functions.image_prepare
                 a 112, salvate in uint8.
 
@@ -368,17 +373,25 @@ def zscore_inplace(X, chunk=20000):
     return bad
 
 
-def ncsnr_from_sums(S, Q, n, rows=None, chunk=20000):
+def ncsnr_from_sums(S, Q, n, rows=None, chunk=20000, S4=None, s4_pos=None):
     """ncsnr per voxel dalla somma S e dalla somma dei quadrati Q degli z-score di K immagini con n
     ripetizioni ciascuna (n >= 2): varianza del rumore = media sulle immagini della varianza tra
     ripetizioni (ddof=1); varianza del segnale = max(0, 1 - rumore); ncsnr = sqrt(segnale / rumore).
-    rows: righe di S corrispondenti alle K righe di Q (None = tutte), senza copiare S."""
+    rows: righe di S corrispondenti alle K righe di Q (None = tutte), senza copiare S.
+    S4, s4_pos: per le righe con piu' ripetizioni (s4_pos >= 0) la somma va presa da S4 (prime ripetizioni),
+    coerente con Q e n, che contano solo quelle."""
     rows = np.arange(S.shape[0]) if rows is None else rows
     n = n.astype(np.float64)[:, None]
+    from4 = None
+    if S4 is not None:
+        p4 = s4_pos[rows]
+        from4 = np.nonzero(p4 >= 0)[0]
     out = np.zeros(S.shape[1], np.float64)
     noise = np.zeros(S.shape[1], np.float64)
     for c0 in range(0, S.shape[1], chunk):
         s = S[rows, c0:c0 + chunk].astype(np.float64)
+        if from4 is not None and len(from4):
+            s[from4] = S4[p4[from4], c0:c0 + chunk]
         q = Q[:, c0:c0 + chunk].astype(np.float64)
         var = (q - s * s / n) / (n - 1)
         nv = np.maximum(var.mean(0), 0)
@@ -424,15 +437,17 @@ def plan_rows(sessions_labels, md):
 
 def accumulate_session(Z, rows_t, rep_t, S, S4, s4_pos, Q, q_pos, max_reps):
     """Somma gli z-score di una sessione nelle righe: S (tutte le ripetizioni), S4 (prime max_reps, solo per
-    le righe con piu' ripetizioni), Q (quadrati, solo per le righe usate per l'ncsnr)."""
+    le righe con piu' ripetizioni), Q (quadrati, solo per le righe usate per l'ncsnr e solo per le prime
+    max_reps ripetizioni, come S4: per le uniche, con al piu' 4 ripetizioni, sono tutte)."""
     for t in range(Z.shape[0]):
         r = rows_t[t]
         S[r] += Z[t]
+        first = rep_t[t] < max_reps
         p = s4_pos[r]
-        if p >= 0 and rep_t[t] < max_reps:
+        if p >= 0 and first:
             S4[p] += Z[t]
         p = q_pos[r]
-        if p >= 0:
+        if p >= 0 and first:
             Q[p] += Z[t] * Z[t]
 
 
@@ -551,10 +566,17 @@ def build_subject(a):
     n4 = np.minimum(n_all, a.max_train_reps)
     s4_rows = np.nonzero(n_all > a.max_train_reps)[0]
     s4_pos = -np.ones(R, np.int64); s4_pos[s4_rows] = np.arange(len(s4_rows))
-    q_rows = np.nonzero(~is_sh & ~test_any[rows] & (n_all >= 2))[0]
+    # immagini per l'ncsnr: mai di test (in nessuno dei due split), NSD e OOD escluse (riservate a test futuri)
+    usable_r = ~(info['is_nsd'].to_numpy() | info['is_ood'].to_numpy())
+    cand = usable_r & ~test_any[rows] & (n4 >= 2)
+    if a.ncsnr_set == 'unique':
+        cand &= ~is_sh
+    q_rows = np.nonzero(cand)[0]
     q_pos = -np.ones(R, np.int64); q_pos[q_rows] = np.arange(len(q_rows))
-    print('righe con piu di %d ripetizioni: %d; righe per l\'ncsnr (uniche, non di test, >=2 rip.): %d'
-          % (a.max_train_reps, len(s4_rows), len(q_rows)), flush=True)
+    q_sh = int(is_sh[q_rows].sum())
+    print('righe con piu di %d ripetizioni: %d; righe per l\'ncsnr (--ncsnr-set %s, non di test, prime %d rip.): '
+          '%d (uniche %d, condivise %d)' % (a.max_train_reps, len(s4_rows), a.ncsnr_set, a.max_train_reps,
+                                          len(q_rows), len(q_rows) - q_sh, q_sh), flush=True)
     gb = (R + len(s4_rows) + len(q_rows)) * V * 4 / 1e9
     print('memoria degli accumulatori: %.1f GB' % gb, flush=True)
     S = np.zeros((R, V), np.float32)
@@ -578,7 +600,7 @@ def build_subject(a):
               flush=True)
 
     # --- ncsnr e selezione
-    ncsnr, noise = ncsnr_from_sums(S, Q, n_all[q_rows], rows=q_rows)
+    ncsnr, noise = ncsnr_from_sums(S, Q, n4[q_rows], rows=q_rows, S4=S4, s4_pos=s4_pos)
     ncsnr[bad_any] = -np.inf
     sel = top_k_sorted(ncsnr, a.n_vox)
     print('ncsnr: mediana cervello %.3f, soglia top-%d %.3f, voxel esclusi (NaN/costanti) %d'
@@ -631,7 +653,8 @@ def build_subject(a):
 
     # --- confronto con i noise ceiling di LAION
     rep = {'subj': s, 'sessions': a.sessions, 'rows': R, 'brain_voxels': V, 'n_vox': a.n_vox,
-           'ncsnr_rows': int(len(q_rows)), 'max_train_reps': a.max_train_reps,
+           'ncsnr_set': a.ncsnr_set, 'ncsnr_rows': int(len(q_rows)), 'ncsnr_rows_shared': q_sh,
+           'max_train_reps': a.max_train_reps,
            'ncsnr_threshold': float(ncsnr[sel].min())}
     rep.update(compare_with_laion_nc(a, s, idx, ncsnr, sel, bad_any, affine, shape3))
     with open(os.path.join(out, 'report_subj0%d.json' % s), 'w') as f:
@@ -649,6 +672,9 @@ def main():
     ap.add_argument('--sessions', default='1-30', help="es. '1-30' o '1-30,32-34'")
     ap.add_argument('--n-vox', type=int, default=10000)
     ap.add_argument('--max-train-reps', type=int, default=4)
+    ap.add_argument('--ncsnr-set', choices=('train', 'unique'), default='train',
+                    help="immagini per l'ncsnr: 'train' = uniche e condivise mai di test (predefinito); "
+                         "'unique' = solo uniche (versione del 10-12/12/2026)")
     ap.add_argument('--val-frac', type=float, default=0.1)
     ap.add_argument('--seed', type=int, default=0)
     a = ap.parse_args()
